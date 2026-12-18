@@ -269,33 +269,57 @@ About `level`:
     { "departments": ["Computer Science", "Mathematics", "Physics"] }
     ```
 
-## Data Seeding
+## Incremental Course Synchronization
 
-Provides management command for convenient batch generation of courses, reviews, and reply data in local/test environments:
+Course catalog updates are imported manually with `sync_courses`. The command reads the cumulative catalog from `database/courses/courses.json` by default, but processes only the requested term. It validates the source checksum and term record count before resolving teachers or planning course changes.
 
-- Management command: `seed_courses`
+Always deploy the updated database submodule and importer before running a production synchronization. Do not add this command to migrations, build commands, or Railway pre-deploy commands.
 
-  - Path: `courses/management/commands/seed_courses.py`
-  - Functions:
-    - Ensures at least N users, M teachers exist (for attaching authors and instructors)
-    - Generates specified number of courses (default 500)
-    - Generates course reviews (default 5000) and review replies (default 1000)
-    - Auto writes back course rating aggregates (average score, review count) and each review's reply count
-  - Usage examples:
-    - `python manage.py seed_courses` (defaults 500/5000/1000)
-    - `python manage.py seed_courses --courses 200 --reviews 1500 --replies 300 --seed 42`
-    - `python manage.py seed_courses --purge` (clears existing courses/reviews/replies before seeding)
+### Dry-run
 
-- Convenience script: `scripts/seed_courses.sh`
-  - Supports environment variables: `COURSES_COUNT`, `REVIEWS_COUNT`, `REPLIES_COUNT`, `SEED`
-  - Example: `COURSES_COUNT=300 REVIEWS_COUNT=3000 REPLIES_COUNT=600 ./scripts/seed_courses.sh --purge`
+Dry-run is the default mode and performs no database writes. Supply the full-file SHA-256 and the number of source records for the requested term:
 
-Generation rules summary:
+```bash
+python manage.py sync_courses \
+  --term 20253 \
+  --expected-sha256 0eb741b3d4508a603d1faf23b31ab15b172d2fb69fd930ce956fcddd4932f387 \
+  --expected-records 1032 \
+  --dry-run \
+  --json
+```
 
-- Courses: randomly generated `subjectCode` by department (20% chance to reuse same course code to simulate different sections with different instructors), with several historical terms, course metadata, and instructors (1-2)
-- Reviews: `onlyText` ~12%, `isAnonymous` ~15%; rest have 0-10 overall rating and four dimensions (difficulty, workload, grading, gain), with randomly generated HTML content and term info; like count 0-25 random value
-- Replies: randomly picks reviews to generate 1000 single-level replies, with optional `replyToUser`, like count 0-10 random value
-- Aggregation: after completion, recalculates course `rating.score` (1 decimal place) and `rating.reviewsCount` based on "non-text-only reviews"; writes back `repliesCount` for each review
+Review the report before applying it, especially:
+
+- fuzzy and ambiguous teacher matches;
+- teachers proposed for creation;
+- course create, update, and unchanged counts;
+- field-level changes;
+- duplicate course collisions and validation errors;
+- confirmation that protected course fields have no planned changes.
+
+The 20253 source maps to `2026/summer`. It contains 1,032 selected records, 1,006 canonical unique records, and 26 exact duplicates. Future imports must use their own term, checksum, and expected record count.
+
+### Apply
+
+Create or confirm a fresh database snapshot immediately before applying. Pass the exact counts from the reviewed dry-run; the command aborts if the database-dependent plan has changed:
+
+```bash
+python manage.py sync_courses \
+  --term 20253 \
+  --expected-sha256 0eb741b3d4508a603d1faf23b31ab15b172d2fb69fd930ce956fcddd4932f387 \
+  --expected-records 1032 \
+  --expect-course-created <dry-run-count> \
+  --expect-course-updated <dry-run-count> \
+  --expect-teacher-created <dry-run-count> \
+  --apply \
+  --json
+```
+
+Apply runs inside one database transaction protected by a PostgreSQL advisory lock. Existing reviews, votes, aggregate counters, summaries, curriculum, URLs, and rating attributes are not catalog-owned and are never updated by the importer. Missing source records do not delete production courses.
+
+Save the JSON report with the deployment records. After apply, rerun dry-run with the same source metadata and require zero course creates, course updates, teacher creates, collisions, and errors. Then spot-check new and existing course pages, teacher associations, search, reviews, and voting.
+
+For later terms, update the database submodule, calculate the new source checksum and requested-term count, deploy, dry-run, review, snapshot, apply, and verify the zero-change rerun. No new Django migration is required while the source schema, term encoding, teacher extraction, and course identity rules remain unchanged.
 
 ---
 
@@ -459,13 +483,7 @@ setReviews((prev) => prev.map((r) => (r.id === reviewId ? updatedReview : r)));
    python manage.py migrate
    ```
 
-3. Generate test data (optional):
-
-   ```bash
-   python manage.py seed_courses --courses 100 --reviews 500 --replies 200
-   ```
-
-4. Start development server:
+3. Start development server:
    ```bash
    python manage.py runserver
    ```
