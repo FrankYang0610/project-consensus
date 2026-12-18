@@ -17,9 +17,8 @@ import { AlertCircle, Loader2, CheckCircle2 } from 'lucide-react';
 import { useI18n } from '@/hooks/use-i18n';
 import { SiteNavigation } from '@/components/SiteNavigation';
 import Link from 'next/link';
-import { ErrorResponse } from '@/types';
-import { getCookie, getAPIBaseUrl } from '@/lib/api/api-utils';
-import { extractErrorMessage } from '@/lib/api/error-utils';
+import { apiPost } from '@/lib/api/api-utils';
+import { accountErrors } from '@/lib/api/error-utils';
 import { validateEmail } from '@/lib/utils';
 import { useApp } from '@/contexts/AppContext';
 
@@ -57,48 +56,11 @@ export default function ForgotPasswordPage() {
     try {
       setIsLoading(true);
 
-      // Get CSRF token
-      await fetch(`${getAPIBaseUrl()}/api/accounts/csrf/`, {
-        method: 'GET',
-        credentials: 'include',
-      });
-      const csrfToken = getCookie('csrftoken');
+      await apiPost('/api/accounts/password-reset/request/', { email: sanitizedEmail });
 
-      // Request password reset
-      const res = await fetch(`${getAPIBaseUrl()}/api/accounts/password-reset/request/`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(csrfToken ? { 'X-CSRFToken': csrfToken } : {}),
-        },
-        credentials: 'include',
-        body: JSON.stringify({ email: sanitizedEmail }),
-      });
-
-      if (!res.ok) {
-        const errorData: ErrorResponse = await res
-          .json()
-          .catch(() => ({ message: 'Request failed' } as ErrorResponse));
-
-        if (res.status === 429) {
-          setError(t('auth.errorTooManyAttempts'));
-          return;
-        }
-
-        let errorMessage = extractErrorMessage(errorData, 'Request failed');
-        // Translate i18n error code if applicable
-        if (errorMessage.startsWith('validation.') || errorMessage.startsWith('auth.')) {
-          errorMessage = t(errorMessage);
-        }
-        setError(errorMessage);
-        return;
-      }
-
-      // Always show success (no user enumeration)
       setSuccess(true);
-    } catch (err: unknown) {
-      const errorMessage = err instanceof Error ? err.message : t('auth.errorNetwork');
-      setError(errorMessage);
+    } catch (error) {
+      setError(accountErrors(error, t).join(', '));
     } finally {
       setIsLoading(false);
     }

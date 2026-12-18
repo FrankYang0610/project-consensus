@@ -1,5 +1,6 @@
 'use client';
 
+import { useRouter } from 'next/navigation';
 import { useState, FormEvent } from 'react';
 import {
   Card,
@@ -16,9 +17,9 @@ import { Label } from '@/components/ui/label';
 import { Loader2, AlertCircle } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { useApp } from '@/contexts/AppContext';
-import { LoginResponse, LoginApiResponse, ErrorResponse, LoginSuccessResponse } from '@/types';
-import { getCookie, getAPIBaseUrl } from '@/lib/api/api-utils';
-import { extractErrorMessage } from '@/lib/api/error-utils';
+import { type LoginSuccessResponse } from '@/types';
+import { apiPost } from '@/lib/api/api-utils';
+import { accountErrors } from '@/lib/api/error-utils';
 import { useI18n } from '@/hooks/use-i18n';
 import { cn } from '@/lib/utils';
 
@@ -32,8 +33,9 @@ export interface LoginModalProps {
 
 export function LoginModal({ className, onLoginSuccess }: LoginModalProps) {
   const { t } = useI18n();
+  const router = useRouter();
   // Auth context
-  const { login, closeLoginModal, openLoginModal, loginModalOpen } = useApp();
+  const { closeLoginModal, loginModalOpen, announceSessionChange } = useApp();
 
   // State management
   const [usernameOrEmail, setUsernameOrEmail] = useState('');
@@ -41,123 +43,42 @@ export function LoginModal({ className, onLoginSuccess }: LoginModalProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
 
-  // Reset Form
-  const resetForm = () => {
-    setUsernameOrEmail('');
+  const handleClose = () => {
     setPassword('');
     setError('');
+    closeLoginModal();
   };
 
-  // Backend Login API
-  const handleLogin = async (usernameOrEmail: string, password: string): Promise<LoginResponse> => {
-    try {
-      // Ensure CSRF cookie exists (safe GET)
-      await fetch(`${getAPIBaseUrl()}/api/accounts/csrf/`, { method: 'GET', credentials: 'include' });
-      const csrfToken = getCookie('csrftoken');
-      const response = await fetch(`${getAPIBaseUrl()}/api/accounts/login/`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(csrfToken ? { 'X-CSRFToken': csrfToken } : {}),
-        },
-        credentials: 'include',
-        body: JSON.stringify({
-          username_or_email: usernameOrEmail.trim(),
-          password,
-        }),
-      });
-
-      if (!response.ok) {
-        const errorData: ErrorResponse = await response
-          .json()
-          .catch(() => ({ message: 'Login failed' } as ErrorResponse));
-        if (response.status === 429) {
-          return { success: false, message: t('auth.errorTooManyAttempts') } as LoginResponse;
-        }
-        let errorMessage = extractErrorMessage(errorData, 'Login failed');
-        // Translate i18n error code if applicable
-        if (errorMessage.startsWith('validation.') || errorMessage.startsWith('auth.')) {
-          errorMessage = t(errorMessage);
-        }
-        return { success: false, message: errorMessage } as LoginResponse;
-      }
-
-      const data: LoginApiResponse = await response
-        .json()
-        .catch(() => ({ message: 'Login failed' } as ErrorResponse));
-      if ('success' in data && data.success) {
-        const success = data as LoginSuccessResponse;
-        return { success: true, user: success.user };
-      }
-      const err = data as ErrorResponse;
-      return { success: false, message: err.message || err.detail || 'Login failed' };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : t('auth.errorNetwork');
-      return { success: false, message: msg } as LoginResponse;
-    }
-  };
-
-  // Form submit handle
-  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    setIsLoading(true);
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
     setError('');
-
-    // Basic Verification
-    if (!usernameOrEmail || !password) {
-      setError(t('auth.errorRequiredFields'));
-      setIsLoading(false);
-      return;
-    }
-
+    setIsLoading(true);
     try {
-      const result = await handleLogin(usernameOrEmail, password);
-
-      if (result.success && result.user) {
-        // Use AuthContext to save user information
-        login(result.user);
-
-        // Close modal and reset form
-        closeLoginModal();
-        resetForm();
-
-        // External callback
-        if (typeof onLoginSuccess === 'function') {
-          onLoginSuccess(result.user);
-        }
-
-        // No need to refresh page, AuthContext will automatically update UI
-
-      } else {
-        setError(result.message || 'Login failed');
-      }
-    } catch (err: unknown) {
-      // Check if this is an account disabled error
-      // 检查是否为账户被禁用错误
-      const errorMessage = err instanceof Error ? err.message : t('auth.errorNetwork');
-      
-      // If the error message contains "disabled" keyword, show localized disabled message
-      // 如果错误消息包含"disabled"关键字，显示本地化的禁用消息
-      if (errorMessage.toLowerCase().includes('disabled')) {
-        setError(t('auth.errorAccountDisabled'));
-      } else {
-        setError(errorMessage);
-      }
+      const { user } = await apiPost<LoginSuccessResponse>('/api/accounts/login/', {
+        username_or_email: usernameOrEmail.trim(),
+        password,
+      });
+      announceSessionChange();
+      onLoginSuccess?.(user);
+      // Refresh user-specific lists and discard anonymous caches in one navigation.
+      window.location.reload();
+    } catch (error) {
+      setError(accountErrors(error, t).join(', '));
     } finally {
       setIsLoading(false);
     }
   };
 
-  // Forget password handling
   const handleForgotPassword = () => {
     // Navigate to forgot password page
-    window.location.href = '/forgot-password';
+    handleClose();
+    router.push('/forgot-password');
   };
 
   // Sign up handling
   const handleSignUp = () => {
-    closeLoginModal();
-    window.location.href = '/register';
+    handleClose();
+    router.push('/register');
   };
 
   const LoginBody = (
@@ -185,6 +106,7 @@ export function LoginModal({ className, onLoginSuccess }: LoginModalProps) {
                   <Label htmlFor="usernameOrEmail">{t('auth.usernameOrEmail')}</Label>
                   <Input
                     id="usernameOrEmail"
+                    autoComplete="username"
                     type="text"
                     placeholder={t('auth.usernameOrEmailPlaceholder')}
                     value={usernameOrEmail}
@@ -208,6 +130,7 @@ export function LoginModal({ className, onLoginSuccess }: LoginModalProps) {
                   </div>
                   <Input
                     id="password"
+                    autoComplete="current-password"
                     type="password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
@@ -246,7 +169,7 @@ export function LoginModal({ className, onLoginSuccess }: LoginModalProps) {
   );
 
   return (
-    <Dialog open={loginModalOpen} onOpenChange={(open) => !open && closeLoginModal()}>
+    <Dialog open={loginModalOpen} onOpenChange={(open) => !open && handleClose()}>
       <DialogContent className={cn("p-0 max-w-sm overflow-hidden rounded-xl", className)}>
         <DialogTitle className="sr-only">{t('auth.login')}</DialogTitle>
         {LoginBody}

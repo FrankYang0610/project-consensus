@@ -12,18 +12,17 @@ import { fetchCourses } from "@/lib/api/course";
 
 export default function CourseAdvancedSearchPage() {
   const { t } = useI18n();
+  const [params, setParams] = React.useState<FetchCoursesParams>({ page: 1, pageSize: 20, ordering: '-last_updated' });
   const {
     items: courses,
-    setItems: setCourses,
     loaderRef,
     hasMore,
     error: loadError,
-    setError: setLoadError,
     loadMore,
-    reset,
+
   } = useInfiniteList<Course, FetchCoursesParams>({
     pageFetcher: fetchCourses,
-    initialParams: { page: 1, pageSize: 20, ordering: '-last_updated' },
+    params,
     pageSize: 20,
     dedupeKey: (c) => c.courseId,
   });
@@ -50,7 +49,7 @@ export default function CourseAdvancedSearchPage() {
                       const teacherName = String(filters.teacherName || '').trim();
                       const search = [subjectTitle, teacherName].filter(Boolean).join(' ') || undefined;
 
-                      reset({
+                      setParams({
                         page: 1,
                         pageSize: 20,
                         ordering,
@@ -88,7 +87,7 @@ export default function CourseAdvancedSearchPage() {
                     <div className="flex justify-center">
                       <button
                         className="mt-2 bg-red-600 hover:bg-red-700 text-white px-3 py-1 rounded"
-                        onClick={() => { setLoadError(false); loadMore(); }}
+                        onClick={loadMore}
                       >
                         {t('common.loadFailedRetry')}
                       </button>

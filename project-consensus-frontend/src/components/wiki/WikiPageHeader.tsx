@@ -1,4 +1,3 @@
-import React from 'react';
 import type { WikiPageDetail } from '@/types/wiki';
 
 export default function WikiPageHeader({ page }: { page: WikiPageDetail }) {

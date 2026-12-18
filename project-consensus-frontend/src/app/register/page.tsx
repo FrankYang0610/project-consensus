@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation';
 import {
   Card,
   CardContent,
-  CardDescription,
   CardFooter,
   CardHeader,
   CardTitle,
@@ -18,16 +17,16 @@ import { AlertCircle, Loader2 } from 'lucide-react';
 import { useI18n } from '@/hooks/use-i18n';
 import { SiteNavigation } from '@/components/SiteNavigation';
 import Link from 'next/link';
-import { ErrorResponse, RegisterSuccessResponse, SendVerificationCodeResponse } from '@/types';
-import { getCookie, getAPIBaseUrl } from '@/lib/api/api-utils';
-import { extractErrorMessage } from '@/lib/api/error-utils';
+import type { SendVerificationCodeResponse } from '@/types';
+import { apiPost } from '@/lib/api/api-utils';
+import { accountErrors } from '@/lib/api/error-utils';
 import { useApp } from '@/contexts/AppContext';
 import { validateNickname, validateEmail, validateUsername } from '@/lib/utils';
 
 export default function RegisterPage() {
   const { t } = useI18n();
   const router = useRouter();
-  const { login, user, isLoading: authLoading, openLoginModal } = useApp();
+  const { user, isLoading: authLoading, openLoginModal, announceSessionChange } = useApp();
 
   const [username, setUsername] = useState('');
   const [nickname, setNickname] = useState('');
@@ -63,12 +62,12 @@ export default function RegisterPage() {
     return () => clearInterval(timer);
   }, [resendCountdown]);
 
-  // Reset verification code state when email changes
-  useEffect(() => {
+  function changeEmail(value: string) {
+    setEmail(value);
     setCanInputVerificationCode(false);
     setSentToEmail('');
     setVerificationCode('');
-  }, [email]);
+  }
 
   const handleSendCode = async () => {
     setError('');
@@ -85,35 +84,13 @@ export default function RegisterPage() {
 
     try {
       setIsSendingCode(true);
-      await fetch(`${getAPIBaseUrl()}/api/accounts/csrf/`, { method: 'GET', credentials: 'include' });
-      const csrfToken = getCookie('csrftoken');
-      const res = await fetch(`${getAPIBaseUrl()}/api/accounts/send_verification_code/`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(csrfToken ? { 'X-CSRFToken': csrfToken } : {}) },
-        credentials: 'include',
-        body: JSON.stringify({ email: sanitizedEmail }),
-      });
-      if (!res.ok) {
-        const errorData: ErrorResponse = await res.json().catch(() => ({} as ErrorResponse));
-        // Handle specific error cases
-        if (res.status === 429) {
-          const msg = (errorData.message || '').toString();
-          const localized = msg.startsWith('auth.') || msg.startsWith('validation.') ? t(msg) : t('auth.errorTooManyAttempts');
-          throw new Error(localized);
-        }
-        const generic = errorData.message || errorData.detail || 'Failed to send code';
-        const localized = generic.startsWith?.('auth.') || generic.startsWith?.('validation.') ? t(generic) : generic;
-        throw new Error(localized);
-      }
-      const data: SendVerificationCodeResponse = await res.json();
+      const data = await apiPost<SendVerificationCodeResponse>('/api/accounts/send_verification_code/', { email: sanitizedEmail });
       setCanInputVerificationCode(true);
       setSentToEmail(data.email);
-      const countdown = typeof data.resend_after_seconds === 'number' && data.resend_after_seconds > 0 ? data.resend_after_seconds : 90;
-      setResendCountdown(countdown);
+      setResendCountdown(data.resend_after_seconds);
       setSuccess(t('auth.verificationCodeSent', { email: data.email }));
-    } catch (e: unknown) {
-      const message = e instanceof Error ? e.message : t('auth.errorNetwork');
-      setError(message);
+    } catch (error) {
+      setError(accountErrors(error, t).join(', '));
     } finally {
       setIsSendingCode(false);
     }
@@ -167,83 +144,18 @@ export default function RegisterPage() {
 
     try {
       setIsRegistering(true);
-      await fetch(`${getAPIBaseUrl()}/api/accounts/csrf/`, { method: 'GET', credentials: 'include' });
-      const csrfToken = getCookie('csrftoken');
-      const res = await fetch(`${getAPIBaseUrl()}/api/accounts/register/`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(csrfToken ? { 'X-CSRFToken': csrfToken } : {}) },
-        credentials: 'include',
-        body: JSON.stringify({
-          username: usernameValidation.sanitizedValue,
-          nickname: nicknameValidation.sanitizedValue,
-          email: sanitizedEmail,
-          verification_code: hasEmail ? verificationCode : '',
-          password,
-          password_confirm: confirmPassword,
-        }),
+      await apiPost('/api/accounts/register/', {
+        username: usernameValidation.sanitizedValue,
+        nickname: nicknameValidation.sanitizedValue,
+        email: sanitizedEmail,
+        verification_code: hasEmail ? verificationCode : '',
+        password,
+        password_confirm: confirmPassword,
       });
-      if (!res.ok) {
-        const data: ErrorResponse = await res.json().catch(() => ({ message: 'Register failed' } as ErrorResponse));
-
-        // Handle specific error cases
-        if (res.status === 429) {
-          const msg = (data.message || '').toString();
-          const localized429 = msg.startsWith('auth.') || msg.startsWith('validation.') ? t(msg) : t('auth.errorTooManyAttempts');
-          throw new Error(localized429);
-        }
-
-        // Extract error message
-        let errorMessage = extractErrorMessage(data, 'Register failed');
-
-        // If backend returned field-level password errors, collect and translate all of them
-        if (data.password) {
-          const raw = Array.isArray(data.password) ? data.password : [data.password];
-          const passwordErrors = raw
-            .filter((err): err is string => typeof err === 'string')
-            .map((err) =>
-              err.startsWith('validation.') || err.startsWith('auth.') ? t(err) : err
-            );
-          if (passwordErrors.length > 0) {
-            errorMessage = passwordErrors.join(', ');
-          }
-        }
-
-        if (errorMessage.startsWith('validation.') || errorMessage.startsWith('auth.')) {
-          errorMessage = t(errorMessage);
-        }
-
-        throw new Error(errorMessage);
-      }
-
-      const data: RegisterSuccessResponse = await res.json();
-
-      // Verify registration success
-      if (!data.success || !data.user) {
-        throw new Error('Register failed');
-      }
-
-      // Session cookie is set by backend; update UI state
-      login(data.user);
-
-      // Use window.location for navigation to ensure clean page load
-      // This helps prevent any state issues with the router
-      window.location.href = '/welcome';
-    } catch (e: unknown) {
-      // Check if display name is already taken
-      if (e instanceof Error) {
-        const errorMessage = e.message.toLowerCase();
-        if (
-          errorMessage.includes('already taken') ||
-          errorMessage.includes('已被使用') ||
-          errorMessage.includes('display name')
-        ) {
-          setError(t('validation.nickname.alreadyTaken'));
-        } else {
-          setError(e.message);
-        }
-      } else {
-        setError(t('auth.errorNetwork'));
-      }
+      announceSessionChange();
+      window.location.replace('/welcome');
+    } catch (error) {
+      setError(accountErrors(error, t).join(', '));
     } finally {
       setIsRegistering(false);
     }
@@ -311,8 +223,8 @@ export default function RegisterPage() {
                   type="email"
                   placeholder="name@example.com"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  disabled={isRegistering}
+                  onChange={(e) => changeEmail(e.target.value)}
+                  disabled={isRegistering || isSendingCode}
                 />
                 <p className="text-sm text-muted-foreground">
                   {t('auth.emailOptionalHint')}

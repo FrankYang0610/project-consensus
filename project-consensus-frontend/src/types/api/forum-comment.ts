@@ -27,9 +27,3 @@ export interface CreateForumCommentPayload {
   replyTo?: string; // parent comment ID for replies
   isAnonymous?: boolean;
 }
-
-// PATCH /api/forum/comments/:id/ payload
-export interface UpdateForumCommentPayload {
-  content?: string;
-  isAnonymous?: boolean;
-}

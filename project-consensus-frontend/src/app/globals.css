@@ -28,8 +28,7 @@
   --color-foreground: var(--foreground);
   
   /* Typography - 字体系统 */
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: "Lucida Grande", Arial, Helvetica, sans-serif;
   
   /* Sidebar component colors - 侧边栏组件颜色 */
   --color-sidebar-ring: var(--sidebar-ring);
@@ -81,7 +80,7 @@
 /* Global font family for the entire application */
 /* 整个应用程序的全局字体族 */
 body {
-  font-family: "Lucida Grande", Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans);
 }
 
 /* ========================================

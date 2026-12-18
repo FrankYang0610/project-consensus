@@ -1,40 +1,41 @@
-import React from 'react';
+import { parseWiki } from '@/lib/markdown';
 import { fetchWikiPageDetail } from '@/lib/api/wiki';
 import { notFound } from 'next/navigation';
-import type { LanguageCode } from '@/types/wiki';
+import { wikiQuery, type WikiRouteProps } from '@/lib/wiki';
+import WikiFrame from '@/components/wiki/WikiFrame';
 import WikiPageHeader from '@/components/wiki/WikiPageHeader';
 import WikiLanguageSwitcher from '@/components/wiki/WikiLanguageSwitcher';
 import MarkdownRenderer from '@/components/wiki/MarkdownRenderer';
 import WikiToc from '@/components/wiki/WikiToc';
 
-export const revalidate = 0;
-
-export default async function WikiDetailPage({ params, searchParams }: { params: { slug: string } | Promise<{ slug: string }>, searchParams?: Record<string, string | string[] | undefined> | Promise<Record<string, string | string[] | undefined>> }) {
+export default async function WikiDetailPage({ params, searchParams }: WikiRouteProps & {
+  params: Promise<{ slug: string }>;
+}) {
   const { slug } = await params;
-  if (!slug) return notFound();
-  const resolvedSearchParams = searchParams ? await searchParams : undefined;
-  const language = (resolvedSearchParams?.language as LanguageCode | undefined) ?? undefined;
+  const { language } = wikiQuery(await searchParams);
   const page = await fetchWikiPageDetail(slug, language);
   if (!page) return notFound();
+  const { tree, headings } = parseWiki(page.content);
 
   return (
-    <div className="grid grid-cols-12 gap-6">
-      <div className="col-span-12 lg:col-span-9">
-        <div className="flex items-center mb-2">
-          {/* Language switcher */}
-          <WikiLanguageSwitcher currentSlug={slug} currentLanguage={page.language} translations={page.translations} />
+    <WikiFrame language={page.language}>
+      <div className="grid grid-cols-12 gap-6">
+        <div className="col-span-12 lg:col-span-9">
+          <div className="flex items-center mb-2">
+            <WikiLanguageSwitcher currentLanguage={page.language} translations={page.translations} />
+          </div>
+          <WikiPageHeader page={page} />
+          <MarkdownRenderer
+            tree={tree}
+            className="prose dark:prose-invert max-w-none prose-base sm:prose-lg md:prose-xl lg:prose-2xl"
+          />
         </div>
-        <WikiPageHeader page={page} />
-        <MarkdownRenderer
-          content={page.content}
-          className="prose dark:prose-invert max-w-none prose-base sm:prose-lg md:prose-xl lg:prose-2xl"
-        />
+        <aside className="col-span-12 lg:col-span-3">
+          <div className="sticky top-20">
+            <WikiToc headings={headings} />
+          </div>
+        </aside>
       </div>
-      <aside className="col-span-12 lg:col-span-3">
-        <div className="sticky top-20">
-          <WikiToc content={page.content} />
-        </div>
-      </aside>
-    </div>
+    </WikiFrame>
   );
 }

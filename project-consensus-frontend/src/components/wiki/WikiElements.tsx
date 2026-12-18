@@ -1,8 +1,7 @@
-/* eslint-disable @next/next/no-img-element */
 import React from 'react';
 
-// MDX component mappings used by Wiki pages
-export const mdxComponents = {
+// Static elements supported by the Wiki Markdown renderer.
+export const wikiComponents = {
   h1: (props: React.HTMLAttributes<HTMLHeadingElement>) => (
     <h1 {...props} className={"text-3xl font-bold mt-6 mb-4 " + (props.className ?? '')} />
   ),
@@ -30,28 +29,9 @@ export const mdxComponents = {
   ol: (props: React.HTMLAttributes<HTMLOListElement>) => (
     <ol {...props} className={"list-decimal pl-6 my-3 space-y-1 " + (props.className ?? '')} />
   ),
-  li: (props: React.LiHTMLAttributes<HTMLLIElement>) => (
-    <li {...props} className={(props.className ?? '')} />
+  a: (props: React.AnchorHTMLAttributes<HTMLAnchorElement>) => (
+    <a {...props} className="text-blue-600 underline underline-offset-2 hover:text-blue-700" />
   ),
-  a: (props: React.AnchorHTMLAttributes<HTMLAnchorElement>) => {
-    const { href, className, target, rel, ...rest } = props;
-    const h = href || '';
-    const isHash = h.startsWith('#');
-    const isInternal = isHash || h.startsWith('/') || h.startsWith('./') || h.startsWith('../');
-    const isMailOrTel = h.startsWith('mailto:') || h.startsWith('tel:');
-    const isExternal = !isInternal && !isMailOrTel && /^https?:\/\//i.test(h);
-    const finalTarget = target ?? (isExternal ? '_blank' : undefined);
-    const finalRel = rel ?? (isExternal ? 'noopener noreferrer' : undefined);
-    return (
-      <a
-        {...rest}
-        href={href}
-        className={"text-blue-600 underline underline-offset-2 hover:text-blue-700 " + (className ?? '')}
-        {...(finalTarget ? { target: finalTarget } as const : {})}
-        {...(finalRel ? { rel: finalRel } as const : {})}
-      />
-    );
-  },
   code: (props: React.HTMLAttributes<HTMLElement>) => (
     <code {...props} className={"bg-neutral-100 dark:bg-neutral-800 px-1.5 py-0.5 rounded " + (props.className ?? '')} />
   ),
@@ -70,15 +50,15 @@ export const mdxComponents = {
   em: (props: React.HTMLAttributes<HTMLElement>) => (
     <em {...props} className={(props.className ?? '')} />
   ),
-  del: (props: React.HTMLAttributes<HTMLElement>) => (
-    <del {...props} className={(props.className ?? '')} />
-  ),
   kbd: (props: React.HTMLAttributes<HTMLElement>) => (
     <kbd {...props} className={"px-1.5 py-0.5 text-xs font-mono border rounded bg-neutral-50 dark:bg-neutral-900 border-neutral-300 dark:border-neutral-700 " + (props.className ?? '')} />
   ),
   img: (props: React.ImgHTMLAttributes<HTMLImageElement>) => (
+    // The published Markdown does not specify intrinsic image dimensions.
+    // eslint-disable-next-line @next/next/no-img-element
     <img
       {...props}
+      referrerPolicy="no-referrer"
       alt={props.alt ?? ''}
       loading={props.loading ?? 'lazy'}
       className={"max-w-full h-auto rounded " + (props.className ?? '')}
@@ -89,30 +69,20 @@ export const mdxComponents = {
       <table {...props} className={"w-full border-collapse text-sm " + (props.className ?? '')} />
     </div>
   ),
-  thead: (props: React.HTMLAttributes<HTMLTableSectionElement>) => (
-    <thead {...props} className={(props.className ?? '')} />
-  ),
-  tbody: (props: React.HTMLAttributes<HTMLTableSectionElement>) => (
-    <tbody {...props} className={(props.className ?? '')} />
-  ),
-  tr: (props: React.HTMLAttributes<HTMLTableRowElement>) => (
-    <tr {...props} className={(props.className ?? '')} />
-  ),
   th: (props: React.ThHTMLAttributes<HTMLTableCellElement>) => (
     <th {...props} className={"border px-3 py-2 text-left bg-neutral-50 dark:bg-neutral-900 " + (props.className ?? '')} />
   ),
   td: (props: React.TdHTMLAttributes<HTMLTableCellElement>) => (
     <td {...props} className={"border px-3 py-2 align-top " + (props.className ?? '')} />
   ),
-  // Custom callouts
-  Callout: ({ children }: { children?: React.ReactNode }) => (
-    <div className="border-l-4 border-blue-400 bg-blue-50 dark:bg-blue-950/30 p-3 my-3 rounded">{children}</div>
+  // Markdown can place a callout inside a paragraph. Keep the node valid inline HTML.
+  callout: ({ children }: { children?: React.ReactNode }) => (
+    <span className="block border-l-4 border-blue-400 bg-blue-50 dark:bg-blue-950/30 p-3 my-3 rounded">{children}</span>
   ),
-  Note: ({ children }: { children?: React.ReactNode }) => (
-    <div className="border-l-4 border-amber-400 bg-amber-50 dark:bg-amber-950/30 p-3 my-3 rounded">{children}</div>
+  note: ({ children }: { children?: React.ReactNode }) => (
+    <span className="block border-l-4 border-amber-400 bg-amber-50 dark:bg-amber-950/30 p-3 my-3 rounded">{children}</span>
   ),
-  Warning: ({ children }: { children?: React.ReactNode }) => (
-    <div className="border-l-4 border-red-400 bg-red-50 dark:bg-red-950/30 p-3 my-3 rounded">{children}</div>
+  warning: ({ children }: { children?: React.ReactNode }) => (
+    <span className="block border-l-4 border-red-400 bg-red-50 dark:bg-red-950/30 p-3 my-3 rounded">{children}</span>
   ),
 };
-

@@ -1,11 +1,9 @@
 "use client";
 
-import * as React from "react";
 import { SiteNavigation } from "@/components/SiteNavigation";
 import { CourseBackgroundCard } from "@/components/CourseBackgroundCard";
 import { CourseReviewPreviewCard } from "@/components/CourseReviewPreviewCard";
 import { useI18n } from "@/hooks/use-i18n";
-import { useApp } from "@/contexts/AppContext";
 import { fetchCourseReviews, toggleLikeReview } from "@/lib/api/course";
 import type { CourseReview, FetchCourseReviewsParams } from "@/types";
 import { useInfiniteList } from "@/hooks/use-infinite-list";
@@ -17,7 +15,6 @@ import { MessageSquare, Loader2 } from "lucide-react";
  */
 export default function LatestReviewsPage() {
   const { t } = useI18n();
-  const { isLoggedIn, openLoginModal } = useApp();
 
   // Fetch reviews using infinite list hook (lazy loading strategy aligned with advanced-search)
   const {
@@ -27,33 +24,20 @@ export default function LatestReviewsPage() {
     hasMore,
     loading,
     error: loadError,
-    setError: setLoadError,
     totalCount,
     loadMore,
   } = useInfiniteList<CourseReview, FetchCourseReviewsParams>({
     pageFetcher: fetchCourseReviews,
-    initialParams: { page: 1, pageSize: 20, ordering: '-updated_at' },
+    params: { ordering: '-updated_at' },
     pageSize: 20,
     dedupeKey: (r) => r.id,
-    autoLoad: true, // Auto-load first page, consistent with advanced-search
+
   });
 
-  // Handle like action
-  const handleLike = React.useCallback(async (reviewId: string) => {
-    if (!isLoggedIn) {
-      openLoginModal();
-      return;
-    }
-
-    try {
-      const updatedReview = await toggleLikeReview(reviewId);
-      setReviews(prev =>
-        prev.map(r => r.id === reviewId ? updatedReview : r)
-      );
-    } catch (err) {
-      console.error('Failed to like review:', err);
-    }
-  }, [isLoggedIn, openLoginModal, setReviews]);
+  async function handleLike(id: string) {
+    const updated = await toggleLikeReview(id);
+    setReviews(rows => rows.map(review => review.id === id ? updated : review));
+  }
 
   return (
     <>
@@ -101,7 +85,7 @@ export default function LatestReviewsPage() {
                     <p className="text-destructive mb-2">{t("common.loadFailedRetry")}</p>
                     <button
                       className="bg-primary hover:bg-primary/90 text-primary-foreground px-4 py-2 rounded-md transition-colors"
-                      onClick={() => { setLoadError(false); loadMore(); }}
+                      onClick={loadMore}
                     >
                       {t("search.retry")}
                     </button>
@@ -139,11 +123,11 @@ export default function LatestReviewsPage() {
                 <div className="flex justify-center mt-6">
                   <div ref={loaderRef} className="h-8 w-full" aria-hidden="true" />
                 </div>
-                {loadError && (hasMore || reviews.length > 0) && (
+                {loadError && reviews.length > 0 && (
                   <div className="flex justify-center mt-2">
                     <button
                       className="bg-destructive hover:bg-destructive/90 text-destructive-foreground px-4 py-2 rounded-md transition-colors text-sm"
-                      onClick={() => { setLoadError(false); loadMore(); }}
+                      onClick={loadMore}
                     >
                       {t("common.loadFailedRetry")}
                     </button>

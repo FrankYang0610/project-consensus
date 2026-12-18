@@ -1,8 +1,8 @@
 "use client";
 
-import * as React from "react";
+import type { ReactNode } from "react";
 import Link from "next/link";
-import { Users, BookOpen, CalendarDays, Building2, Star } from "lucide-react";
+import { Users, BookOpen, CalendarDays, Building2 } from "lucide-react";
 
 import {
   Card,
@@ -13,7 +13,9 @@ import {
 } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/hooks/use-i18n";
-import { clamp, formatDateTimeDisplay, formatTerm, sortTerms, validateRating } from "@/lib/course-utils";
+import { StarRating } from "@/components/StarRating";
+import { formatPreviewTerm, validateRating } from "@/lib/course-utils";
+import { formatDateTimeDisplay } from "@/lib/time-utils";
 import type { SemesterKey, TeacherInfo } from "@/types";
 
 /**
@@ -66,7 +68,7 @@ function AttributeItem({ label, value }: { label: string; value: string }) {
 /**
  * Meta row for teacher/department with fixed icon, non-truncating label, truncating value
  */
-function MetaItem({ label, value, icon }: { label: string; value: string; icon?: React.ReactNode }) {
+function MetaItem({ label, value, icon }: { label: string; value: string; icon?: ReactNode }) {
   return (
     <div className="flex items-center gap-2 text-sm min-w-0">
       {icon && (
@@ -93,31 +95,10 @@ export function CoursePreviewCard({
   className,
 }: CoursePreviewCardProps) {
   const { t, language } = useI18n();
-  const hasMultipleTerms = React.useMemo(() => Array.isArray(terms) && terms.length > 0, [terms]);
-
-  const displayedTerm = React.useMemo(() => {
-    if (hasMultipleTerms && terms) {
-      const [latest] = sortTerms(terms);
-      return latest ?? term;
-    }
-    return term;
-  }, [hasMultipleTerms, terms, term]);
-
-  const termText = React.useMemo(() => {
-    const base = formatTerm(displayedTerm.year, displayedTerm.semester, t, language);
-    return hasMultipleTerms ? `${base}...` : base;
-  }, [displayedTerm, hasMultipleTerms, t, language]);
-
-  const safeRating = React.useMemo(() => validateRating(rating.score), [rating.score]);
-  const reviewsText = React.useMemo(
-    () => t("courses.card.rating.reviews", { count: rating.reviewsCount }),
-    [rating.reviewsCount, t]
-  );
-
-  const formattedLastUpdated = React.useMemo(() => {
-    if (!lastUpdated) return null;
-    return formatDateTimeDisplay(lastUpdated, language);
-  }, [lastUpdated, language]);
+  const termText = formatPreviewTerm(term, terms, t);
+  const safeRating = validateRating(rating.score);
+  const reviewsText = t("courses.card.rating.reviews", { count: rating.reviewsCount });
+  const formattedLastUpdated = lastUpdated && formatDateTimeDisplay(lastUpdated, language);
 
   const TitleBlock = (
     <CardHeader className="pb-0">
@@ -138,27 +119,7 @@ export function CoursePreviewCard({
   );
 
   // Local star rating for preview card
-  const StarRating = React.useMemo(() => {
-    return function StarRatingInner({ score10 }: { score10: number }) {
-      const safeScore = validateRating(score10);
-      const score5 = safeScore / 2;
-      return (
-        <div className="flex items-center gap-1" aria-label={`rating-${safeScore}`}>
-          {Array.from({ length: 5 }).map((_, index) => {
-            const fillPercent = clamp((score5 - index) * 100, 0, 100);
-            return (
-              <div key={index} className="relative w-4 h-4" aria-hidden>
-                <Star className="absolute inset-0 w-4 h-4 text-muted-foreground/60" />
-                <div className="absolute inset-0 overflow-hidden" style={{ width: `${fillPercent}%` }}>
-                  <Star className="w-4 h-4 text-yellow-500" />
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      );
-    };
-  }, []);
+
 
   const ContentBlock = (
     <CardContent className="pt-0">
@@ -245,7 +206,7 @@ export function CoursePreviewCard({
   );
 
   return computedHref ? (
-    <Link href={computedHref} className="block">
+    <Link prefetch={false} href={computedHref} className="block">
       {CardInner}
     </Link>
   ) : (

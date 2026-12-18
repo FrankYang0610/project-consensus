@@ -1,7 +1,9 @@
 "use client";
 
+import { ForumAuthor } from "@/components/ForumAuthor";
+import { useForumCopy } from "@/hooks/use-forum-copy";
+import { UserAvatar } from "@/components/Avatar";
 import * as React from "react";
-import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import {
@@ -38,7 +40,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 import { useI18n } from "@/hooks/use-i18n";
-import { sanitizeHtml } from "@/lib/html-utils";
+import { RichText } from '@/components/RichText';
 import { cn } from "@/lib/utils";
 import { ForumPost } from "@/types";
 import { useApp } from "@/contexts/AppContext";
@@ -53,9 +55,10 @@ import { formatRelativeTime } from "@/lib/time-utils";
  */
 export interface ForumPostDetailCardProps {
   post: ForumPost; // 帖子数据 / Post data
-  onLike?: (postId: string) => void; // 点赞回调函数（可选） / Like callback function (optional)
-  onDelete?: (postId: string) => void; // 删除回调（可选） / Delete callback (optional)
-  onUpdated?: (post: ForumPost) => void; // 更新回调（可选） / Update callback (optional)
+  onLike: () => void;
+  onDelete: () => void;
+  onUpdated: (post: ForumPost) => void;
+  pending: boolean;
   className?: string; // 自定义CSS类名（可选） / Custom CSS class name (optional)
 }
 
@@ -67,6 +70,7 @@ export function ForumPostDetailCard({
   onLike,
   onDelete,
   onUpdated,
+  pending,
   className,
 }: ForumPostDetailCardProps) {
   // i18n translation
@@ -76,17 +80,15 @@ export function ForumPostDetailCard({
 
   const [showDialog, setShowDialog] = React.useState(false);
   const [dialogMessage, setDialogMessage] = React.useState("");
-  const [dialogTitle, setDialogTitle] = React.useState("");
   const [showDeleteConfirm, setShowDeleteConfirm] = React.useState(false);
   // Controlled: derive from props
   const isLiked = post.isLiked || false;
   const likesCount = post.likesCount;
   const { isTranslated, isTranslating, data: translatedPost, error: translateError, handleTranslate } = useTranslation(
     () => translateForumPost(post.id, language),
-    language,
+    `${language}:${post.id}:${post.updatedAt}`,
   );
-  const [isCopySuccess, setIsCopySuccess] = React.useState(false);
-  const [isDropdownOpen, setIsDropdownOpen] = React.useState(false);
+  const { isDropdownOpen, setIsDropdownOpen, handleCopyText, isCopySuccess, copyFailed } = useForumCopy(post);
 
   // Edit state
   const [isEditing, setIsEditing] = React.useState(false);
@@ -95,6 +97,7 @@ export function ForumPostDetailCard({
   const [editTags, setEditTags] = React.useState<string[]>([]);
   const [editIsAnonymous, setEditIsAnonymous] = React.useState<boolean>(post.isAnonymous ?? false);
   const [isSaving, setIsSaving] = React.useState(false);
+  const [uploading, setUploading] = React.useState(false);
   const [errors, setErrors] = React.useState<{ title?: string; content?: string; }>(() => ({}));
 
   const handleLikeClick = () => {
@@ -102,27 +105,9 @@ export function ForumPostDetailCard({
       openLoginModal();
       return;
     }
-    onLike?.(post.id);
+    onLike();
   };
 
-
-  const handleCopyText = async (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    try {
-      const textToCopy = `${post.title}\n\n${post.content}\n\n- ${post.author.name}`;
-      await navigator.clipboard.writeText(textToCopy);
-      setIsCopySuccess(true);
-      setIsDropdownOpen(false); // Close dropdown after copying
-      setTimeout(() => {
-        setIsCopySuccess(false);
-      }, 2000);
-    } catch (err) {
-      setDialogTitle("Error");
-      setDialogMessage(t('post.copyFailed'));
-      setShowDialog(true);
-    }
-  };
 
   const handleTranslateClick = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -139,7 +124,7 @@ export function ForumPostDetailCard({
 
   const handleDeleteConfirm = () => {
     setShowDeleteConfirm(false);
-    onDelete?.(post.id);
+    onDelete();
   };
 
   const handleDeleteCancel = () => {
@@ -184,12 +169,10 @@ export function ForumPostDetailCard({
         tags: editTags,
         isAnonymous: editIsAnonymous,
       });
-      onUpdated?.(updated);
+      onUpdated(updated);
       setIsEditing(false);
-    } catch (err) {
-      console.error(err);
-      setDialogTitle("Error");
-      setDialogMessage(t('common.loadFailedRetry'));
+    } catch {
+      setDialogMessage(t('common.actionFailed'));
       setShowDialog(true);
     } finally {
       setIsSaving(false);
@@ -197,6 +180,7 @@ export function ForumPostDetailCard({
   };
 
   const handleCancel = () => {
+    setUploading(false);
     setIsEditing(false);
   };
 
@@ -206,54 +190,13 @@ export function ForumPostDetailCard({
         <div className="flex items-start justify-between">
           <div className="flex items-center space-x-2 group">
             <div className="relative">
-              {post.isAnonymous ? (
-                <div className="w-7 h-7 rounded-full bg-gray-200 dark:bg-gray-700 flex items-center justify-center">
-                  <span className="text-gray-600 dark:text-gray-300 text-xs font-medium">
-                    {'?'}
-                  </span>
-                </div>
-              ) : (
-                <Link
-                  href={`/user/${post.author.id}`}
-                  className="block rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                >
-                  {post.author.avatar ? (
-                    <img
-                      src={post.author.avatar}
-                      alt={post.author.name}
-                      className="w-7 h-7 rounded-full object-cover transition-transform duration-200 group-hover:scale-105 group-hover:ring-2 group-hover:ring-primary/30"
-                    />
-                  ) : (
-                    <div className="w-7 h-7 rounded-full bg-gray-200 dark:bg-gray-700 flex items-center justify-center transition-transform duration-200 group-hover:scale-105 ring-0 group-hover:ring-2 group-hover:ring-primary/30">
-                      <span className="text-gray-600 dark:text-gray-300 text-xs font-medium">
-                        {post.author.name.charAt(0).toUpperCase()}
-                      </span>
-                    </div>
-                  )}
-                </Link>
-              )}
+                <UserAvatar
+                  name={post.author.name} avatarUrl={post.author.avatar}
+                  userId={post.author.id} isAnonymous={post.isAnonymous} size={28} className="size-7 text-xs"
+                />
             </div>
             <div className="flex flex-col">
-              {post.isAnonymous ? (
-                <span className="text-sm font-medium text-foreground">
-                  {user && post.author.id === user.id
-                    ? `${post.author.name} (${t('common.anonymous')})`
-                    : t('common.anonymous')}
-                  {user && post.author.id === user.id && (
-                    <span className="text-muted-foreground"> ({t('common.me')})</span>
-                  )}
-                </span>
-              ) : (
-                <Link
-                  href={`/user/${post.author.id}`}
-                  className="text-sm font-medium text-left group-hover:text-primary group-hover:underline underline-offset-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                >
-                  {post.author.name}
-                  {user && post.author.id === user.id && (
-                    <span className="text-muted-foreground"> ({t('common.me')})</span>
-                  )}
-                </Link>
-              )}
+              <ForumAuthor item={post} currentUserId={user?.id} />
               <div className="flex items-center gap-2 text-xs text-muted-foreground flex-wrap">
                 <span>{t("post.createdAt", { date: formatRelativeTime(post.createdAt, t, language) })}</span>
                 {post.isEdited && post.updatedAt && (
@@ -294,25 +237,22 @@ export function ForumPostDetailCard({
           isTranslated && translateError ? (
             <p className="text-red-500 text-sm mb-2">{t(translateError)}</p>
           ) : (
-            <div
+            <RichText
               className="prose prose-zinc dark:prose-invert max-w-none mb-2 text-[0.9rem] leading-5 break-words overflow-wrap-anywhere"
-              dangerouslySetInnerHTML={{
-                __html: isTranslated && translatedPost?.content
-                  ? sanitizeHtml(translatedPost.content)
-                  : sanitizeHtml(post.content)
-              }}
+              content={isTranslated && translatedPost?.content ? translatedPost.content : post.content}
             />
           )
         ) : (
           <div className="mb-4">
             <RichTextEditor
+              onUploadingChange={setUploading}
+              disabled={isSaving}
               value={editContent}
               onChange={(v) => {
                 setEditContent(v);
                 if (errors.content) setErrors(prev => ({ ...prev, content: undefined }));
               }}
               placeholder={t('post.contentPlaceholder')}
-              className="prose max-w-none"
             />
             {errors.content && <p className="text-red-500 text-sm mt-1">{errors.content}</p>}
           </div>
@@ -349,12 +289,15 @@ export function ForumPostDetailCard({
       </CardContent>
 
       <CardFooter className="pt-0">
-        <div className="flex items-center justify-between w-full">
+        <div className="flex flex-wrap items-center justify-between gap-2 w-full">
           <div className="flex items-center space-x-2">
             <Button
               variant="ghost"
               size="sm"
               onClick={handleLikeClick}
+              disabled={pending}
+              aria-pressed={isLiked}
+              aria-label={t('common.like')}
               className={cn(
                 "flex items-center space-x-1 h-8 px-2",
                 isLiked && "text-red-500 hover:text-red-600"
@@ -415,12 +358,13 @@ export function ForumPostDetailCard({
                 </DropdownMenuItem>
                 {user && post.author.id === user.id && (
                   <>
-                    <DropdownMenuItem onClick={beginEdit} className="cursor-pointer">
+                    <DropdownMenuItem onClick={beginEdit} disabled={pending} className="cursor-pointer">
                       <FileText className="w-4 h-4 mr-2" />
                       <span>{t('post.edit')}</span>
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       onClick={handleDeleteClick}
+                      disabled={pending}
                       className="cursor-pointer text-red-600 focus:text-red-700"
                     >
                       <Trash2 className="w-4 h-4 mr-2" />
@@ -431,14 +375,14 @@ export function ForumPostDetailCard({
               </DropdownMenuContent>
             </DropdownMenu>
           ) : (
-            <div className="flex items-center gap-2">
-              <div className="flex items-center gap-2 mr-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex w-full items-center gap-2 sm:mr-4 sm:w-auto">
                 <Checkbox id="anonymous-edit" checked={editIsAnonymous} onCheckedChange={(v) => setEditIsAnonymous(Boolean(v))} />
                 <Label htmlFor="anonymous-edit" className="text-sm cursor-pointer select-none">
                   {t('post.postAnonymously')}
                 </Label>
               </div>
-              <Button onClick={handleSave} disabled={isSaving} className="min-w-[90px]">
+              <Button onClick={handleSave} disabled={uploading || isSaving} className="min-w-[90px]">
                 {isSaving ? t('post.updating') : t('post.update')}
               </Button>
               <Button variant="ghost" onClick={handleCancel} disabled={isSaving}>
@@ -446,13 +390,14 @@ export function ForumPostDetailCard({
               </Button>
             </div>
           )}
+            {copyFailed && <span role="alert" className="text-xs text-destructive">{t('post.copyFailed')}</span>}
         </div>
       </CardFooter>
 
       <Dialog open={showDialog} onOpenChange={setShowDialog}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>{dialogTitle}</DialogTitle>
+            <DialogTitle>{t('common.error')}</DialogTitle>
             <DialogDescription>{dialogMessage}</DialogDescription>
           </DialogHeader>
         </DialogContent>

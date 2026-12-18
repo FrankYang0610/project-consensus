@@ -14,8 +14,9 @@ async function detectPreferredLanguage(): Promise<LanguageCode> {
   return 'zh-CN';
 }
 
-export default async function WikiLayout({ children }: { children: React.ReactNode }) {
-  const lang = await detectPreferredLanguage();
+// Layouts persist across navigations and do not receive the current query.
+export default async function WikiFrame({ children, language }: { children: React.ReactNode; language?: LanguageCode }) {
+  const lang = language ?? await detectPreferredLanguage();
   return (
     <div className="mx-auto max-w-6xl grid grid-cols-12 gap-0">
       <div className="col-span-12 md:col-span-3 lg:col-span-3">

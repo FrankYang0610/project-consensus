@@ -1,22 +1,17 @@
-import React from 'react';
+import WikiFrame from '@/components/wiki/WikiFrame';
 import WikiPageList from '@/components/wiki/WikiPageList';
-import type { LanguageCode } from '@/types/wiki';
+import { wikiQuery, type WikiRouteProps } from '@/lib/wiki';
 
-export const revalidate = 0;
-
-export default async function WikiIndexPage({ searchParams }: { searchParams?: Record<string, string | string[] | undefined> }) {
-  const language = (searchParams?.language as LanguageCode | undefined) ?? undefined;
-  const search = (searchParams?.search as string | undefined) ?? undefined;
-  const category = (searchParams?.category as string | undefined) ?? undefined;
-  const tags = (searchParams?.tags as string | undefined) ?? undefined;
+export default async function WikiIndexPage({ searchParams }: WikiRouteProps) {
+  const query = wikiQuery(await searchParams);
 
   return (
-    <div>
+    <WikiFrame language={query.language}>
       <div className="mb-6">
         <h1 className="text-xl font-bold">Wiki</h1>
         <p className="text-sm text-neutral-600 dark:text-neutral-300">Browse knowledge base pages.</p>
       </div>
-      <WikiPageList language={language} search={search} category={category} tags={tags} />
-    </div>
+      <WikiPageList {...query} />
+    </WikiFrame>
   );
 }

@@ -2,101 +2,39 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { webUrl } from "@/lib/links";
 import { useParams } from "next/navigation";
 import { SiteNavigation } from "@/components/SiteNavigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useI18n } from "@/hooks/use-i18n";
 import { fetchTeacherById, fetchTeacherCourses } from "@/lib/api/teacher";
 import { formatTerm, sortTerms } from "@/lib/course-utils";
-import type { Teacher, TeacherCourseRef } from "@/types";
+import { Avatar } from "@/components/Avatar";
+import { useResource } from "@/hooks/use-resource";
+import { Button } from "@/components/ui/button";
 
-/**
- * Teacher avatar component with fallback to 2-letter initials
- * Handles both URL and initials from backend
- */
-function TeacherAvatar({ name, avatarUrl }: { name: string; avatarUrl?: string }) {
-  // Check if avatarUrl is a full URL or initials from backend
-  const isUrl = avatarUrl?.startsWith('http://') || avatarUrl?.startsWith('https://');
-  
-  const initials = React.useMemo(() => {
-    if (avatarUrl && !isUrl) {
-      // Backend already provided initials (e.g., "WYW")
-      return avatarUrl;
-    }
-    // Fallback: calculate 2-letter initials from name
-    if (!name || typeof name !== 'string') return '?';
-    const trimmedName = name.trim();
-    if (!trimmedName) return '?';
-
-    const parts = trimmedName.split(/\s+/).filter(Boolean);
-    const initialsText = parts.slice(0, 2).map(p => p[0]?.toUpperCase() ?? "").join("");
-    return initialsText || trimmedName[0]?.toUpperCase() || "?";
-  }, [name, avatarUrl, isUrl]);
-
-  return isUrl ? (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={avatarUrl}
-      alt={name}
-      className="w-20 h-20 rounded-full border object-cover"
-      loading="lazy"
-    />
-  ) : (
-    <div className="w-20 h-20 rounded-full border bg-muted flex items-center justify-center">
-      <span className="text-2xl font-semibold text-muted-foreground">
-        {initials}
-      </span>
-    </div>
+function ProfileLink({ href, children }: { href: string; children: React.ReactNode }) {
+  const url = webUrl(href);
+  if (!url) return <span className="break-all">{children}</span>;
+  return (
+    <a className="text-primary underline break-all" href={url.href} target="_blank" rel="noopener noreferrer">
+      {children}
+    </a>
   );
 }
 
+
 export default function TeacherDetailPage() {
-  const { t, language } = useI18n();
+  const { t } = useI18n();
   const params = useParams();
   const teacherId = params.teacherId as string;
 
-  const [teacher, setTeacher] = React.useState<Teacher | null>(null);
-  const [courses, setCourses] = React.useState<TeacherCourseRef[]>([]);
-  const [isLoading, setIsLoading] = React.useState(true);
+  const profile = useResource(teacherId, init => fetchTeacherById(teacherId, init));
+  const courseList = useResource(teacherId, init => fetchTeacherCourses(teacherId, init));
+  const teacher = profile.data;
+  const courses = courseList.data ?? [];
 
-  // Fetch teacher data from backend
-  React.useEffect(() => {
-    let cancelled = false;
-
-    async function loadData() {
-      setIsLoading(true);
-      try {
-        const [teacherData, coursesData] = await Promise.all([
-          fetchTeacherById(teacherId),
-          fetchTeacherCourses(teacherId),
-        ]);
-
-        if (!cancelled) {
-          setTeacher(teacherData);
-          setCourses(coursesData);
-        }
-      } catch (error) {
-        console.error('Failed to load teacher data:', error);
-      } finally {
-        if (!cancelled) {
-          setIsLoading(false);
-        }
-      }
-    }
-
-    loadData();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [teacherId]);
-
-  React.useEffect(() => {
-    window.scrollTo(0, 0);
-  }, [teacherId]);
-
-  // Loading state
-  if (isLoading) {
+  if (profile.loading) {
     return (
       <>
         <SiteNavigation />
@@ -125,7 +63,9 @@ export default function TeacherDetailPage() {
             <div className="container mx-auto px-4 max-w-3xl">
               <Card>
                 <CardContent className="pt-6">
-                  <p className="text-muted-foreground text-center">{t('teachers.notFound')}</p>
+                  {profile.error ? (
+                    <Button variant="outline" onClick={profile.retry}>{t('common.loadFailedRetry')}</Button>
+                  ) : <p className="text-muted-foreground text-center">{t('teachers.notFound')}</p>}
                 </CardContent>
               </Card>
             </div>
@@ -145,7 +85,7 @@ export default function TeacherDetailPage() {
             <Card>
               <CardContent className="pt-6">
                 <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 sm:gap-6">
-                  <TeacherAvatar name={teacher.name} avatarUrl={teacher.avatarUrl} />
+                  <Avatar name={teacher.name} src={teacher.avatarUrl} size={80} initialsLength={2} className="size-20 border text-2xl" />
                   <div className="min-w-0">
                     <h1 className="text-2xl font-semibold leading-tight truncate">{teacher.name}</h1>
                     <div className="text-sm text-muted-foreground mt-1">
@@ -159,7 +99,7 @@ export default function TeacherDetailPage() {
                       <div className="text-xs text-muted-foreground">{t('teacher.stats.overall')}</div>
                     </div>
                     <div className="text-center">
-                      <div className="text-2xl font-semibold">{courses.length}</div>
+                      <div className="text-2xl font-semibold">{courseList.data?.length ?? '—'}</div>
                       <div className="text-xs text-muted-foreground">{t('teacher.stats.courses')}</div>
                     </div>
                     <div className="text-center">
@@ -235,9 +175,9 @@ export default function TeacherDetailPage() {
                   {teacher.websiteUrl && (
                     <div>
                       <div className="text-muted-foreground">{t('teacher.homepage')}</div>
-                      <Link className="text-primary underline break-all" href={teacher.websiteUrl} target="_blank">
+                      <ProfileLink href={teacher.websiteUrl}>
                         {teacher.websiteName || teacher.websiteUrl}
-                      </Link>
+                      </ProfileLink>
                     </div>
                   )}
                   {teacher.phone && (
@@ -249,26 +189,26 @@ export default function TeacherDetailPage() {
                   {teacher.profileUrl && (
                     <div>
                       <div className="text-muted-foreground">{t('teacher.profile')}</div>
-                      <Link className="text-primary underline break-all" href={teacher.profileUrl} target="_blank">
+                      <ProfileLink href={teacher.profileUrl}>
                         {teacher.profileUrl}
-                      </Link>
+                      </ProfileLink>
                     </div>
                   )}
                   {teacher.scholarsHubUrl && (
                     <div>
                       <div className="text-muted-foreground">{t('teacher.scholarsHub')}</div>
-                      <Link className="text-primary underline break-all" href={teacher.scholarsHubUrl} target="_blank">
+                      <ProfileLink href={teacher.scholarsHubUrl}>
                         {teacher.scholarsHubUrl}
-                      </Link>
+                      </ProfileLink>
                     </div>
                   )}
                   {teacher.orcid && (teacher.orcid.id || teacher.orcid.url) && (
                     <div>
                       <div className="text-muted-foreground">{t('teacher.orcid')}</div>
                       {teacher.orcid.url ? (
-                        <Link className="text-primary underline break-all" href={teacher.orcid.url} target="_blank">
+                        <ProfileLink href={teacher.orcid.url}>
                           {teacher.orcid.id || teacher.orcid.url}
-                        </Link>
+                        </ProfileLink>
                       ) : (
                         <div className="truncate">{teacher.orcid.id}</div>
                       )}
@@ -278,9 +218,9 @@ export default function TeacherDetailPage() {
                     <div>
                       <div className="text-muted-foreground">{t('teacher.scopus')}</div>
                       {teacher.scopus.url ? (
-                        <Link className="text-primary underline break-all" href={teacher.scopus.url} target="_blank">
+                        <ProfileLink href={teacher.scopus.url}>
                           {teacher.scopus.id || teacher.scopus.url}
-                        </Link>
+                        </ProfileLink>
                       ) : (
                         <div className="truncate">{teacher.scopus.id}</div>
                       )}
@@ -290,9 +230,9 @@ export default function TeacherDetailPage() {
                     <div>
                       <div className="text-muted-foreground">{t('teacher.researcherId')}</div>
                       {teacher.researchId.url ? (
-                        <Link className="text-primary underline break-all" href={teacher.researchId.url} target="_blank">
+                        <ProfileLink href={teacher.researchId.url}>
                           {teacher.researchId.id || teacher.researchId.url}
-                        </Link>
+                        </ProfileLink>
                       ) : (
                         <div className="truncate">{teacher.researchId.id}</div>
                       )}
@@ -320,7 +260,9 @@ export default function TeacherDetailPage() {
                 <CardTitle className="text-lg">{t('teacher.coursesTaught')}</CardTitle>
               </CardHeader>
               <CardContent>
-                {courses.length === 0 ? (
+                {courseList.loading ? <p>{t('teachers.loading')}</p> : courseList.error ? (
+                <Button variant="outline" onClick={courseList.retry}>{t('common.loadFailedRetry')}</Button>
+              ) : courses.length === 0 ? (
                   <div className="text-sm text-muted-foreground">{t('teacher.noCourses')}</div>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -332,7 +274,7 @@ export default function TeacherDetailPage() {
                       const orderedTerms = sourceTerms.length > 0 ? sortTerms(sourceTerms) : [];
 
                       return (
-                        <Link key={course.courseId} href={`/courses/${course.courseId}`} className="block h-full">
+                        <Link prefetch={false} key={course.courseId} href={`/courses/${course.courseId}`} className="block h-full">
                           <div className="border rounded p-3 hover:border-primary transition-colors h-full flex flex-col">
                             <div className="flex items-center gap-2 flex-wrap text-xs text-muted-foreground">
                               <span className="text-sm">
@@ -343,7 +285,7 @@ export default function TeacherDetailPage() {
                                   key={`${tm.year}-${tm.semester}-${idx}`}
                                   className="inline-flex items-center px-2 py-0.5 rounded-md bg-muted text-muted-foreground text-xs"
                                 >
-                                  {formatTerm(tm.year, tm.semester, t, language)}
+                                  {formatTerm(tm, t)}
                                 </span>
                               ))}
                             </div>

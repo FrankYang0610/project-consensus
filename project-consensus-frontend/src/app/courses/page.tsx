@@ -5,7 +5,10 @@ import { SiteNavigation } from "@/components/SiteNavigation";
 import { CourseBackgroundCard } from "@/components/CourseBackgroundCard";
 import { CoursePreviewCard } from "@/components/CoursePreviewCard";
 import { useI18n } from "@/hooks/use-i18n";
-import type { CourseDepartmentData } from "@/types";
+import { Button } from "@/components/ui/button";
+import { useInfiniteList } from "@/hooks/use-infinite-list";
+import { useResource } from "@/hooks/use-resource";
+import type { Course, FetchCoursesParams } from "@/types";
 import { fetchCourses, fetchCourseDepartmentsWithCounts, fetchDepartmentLevels } from "@/lib/api/course";
 import { Building2, Loader2, Search, ChevronLeft, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -14,308 +17,57 @@ import { formatDepartmentTitle } from "@/lib/dept-display-utils";
 
 export default function CourseBrowsePage() {
   const { t } = useI18n();
-  const [departments, setDepartments] = React.useState<CourseDepartmentData[]>([]);
-  const [loading, setLoading] = React.useState(true);
-  const [error, setError] = React.useState<string | null>(null);
-  
-  // Selection state for three-column layout (with persistence)
-  const [selectedDepartment, setSelectedDepartment] = React.useState<string | null>(null);
-  const [selectedLevel, setSelectedLevel] = React.useState<string | null>(null);
-  
-  // Mobile step navigation: 1 = departments, 2 = levels, 3 = courses
+  const { data: departments = [], loading, error, retry: handleRetry } =
+    useResource("departments", fetchCourseDepartmentsWithCounts);
+  const [selectedDepartment, setSelectedDepartment] = React.useState(() =>
+    typeof window === "undefined" ? null : sessionStorage.getItem("courses_selectedDepartment"));
+  const [selectedLevel, setSelectedLevel] = React.useState(() =>
+    typeof window === "undefined" ? null : sessionStorage.getItem("courses_selectedLevel"));
   const [mobileStep, setMobileStep] = React.useState<1 | 2 | 3>(1);
-  
-  // Track active requests for cancellation
-  const abortControllersRef = React.useRef<Map<string, AbortController>>(new Map());
 
-  // Restore selection from sessionStorage after hydration (client-side only)
-  React.useEffect(() => {
-    const savedDepartment = sessionStorage.getItem('courses_selectedDepartment');
-    const savedLevel = sessionStorage.getItem('courses_selectedLevel');
-    
-    if (savedDepartment) {
-      setSelectedDepartment(savedDepartment);
-    }
-    if (savedLevel) {
-      setSelectedLevel(savedLevel);
-    }
-  }, []);
+  const activeDepartment = departments.find(dept => dept.name === selectedDepartment)?.name;
+  const levels = useResource(activeDepartment ?? null, init => fetchDepartmentLevels(activeDepartment!, init));
+  const selectedDeptLevels = levels.data ?? [];
+  const level = selectedDeptLevels.find(item => item.level === selectedLevel)?.level;
+  const courses = useInfiniteList<Course, FetchCoursesParams>({
+    params: {
+      ordering: "-rating_score",
+      departments: activeDepartment ? [activeDepartment] : [],
+      level: level ? [level] : [],
+    },
+    pageFetcher: fetchCourses,
+    dedupeKey: course => course.courseId,
+    pageSize: 30,
+    enabled: Boolean(activeDepartment && level),
+  });
 
-  // Initial load: fetch department list with counts
-  React.useEffect(() => {
-    const abortController = new AbortController();
-    
-    const loadDepartmentList = async () => {
-      try {
-        setLoading(true);
-        setError(null);
 
-        // Fetch departments with counts in a single optimized request
-        const deptInfos = await fetchCourseDepartmentsWithCounts({ signal: abortController.signal });
-        
-        // Check if component is unmounted
-        if (abortController.signal.aborted) return;
-        
-        setDepartments(deptInfos);
-      } catch (err) {
-        if (abortController.signal.aborted) return;
-        console.error("Failed to load departments:", err);
-        // Store the translation key instead of translated text
-        // to avoid t function dependency causing re-runs on language change
-        setError("common.loadFailedRetry");
-      } finally {
-        if (!abortController.signal.aborted) {
-          setLoading(false);
-        }
-      }
-    };
-
-    loadDepartmentList();
-    
-    // Cleanup function to abort requests on unmount
-    return () => {
-      abortController.abort();
-    };
-    // Empty dependency array - only run once on mount
-  }, []);
-
-  // Load levels for a specific department
-  const loadDepartmentLevels = React.useCallback(async (deptName: string) => {
-    // Cancel previous request for this department
-    const key = `levels-${deptName}`;
-    abortControllersRef.current.get(key)?.abort();
-    const abortController = new AbortController();
-    abortControllersRef.current.set(key, abortController);
-
-    setDepartments((prev) =>
-      prev.map((dept) =>
-        dept.name === deptName ? { ...dept, loading: true, error: false } : dept
-      )
-    );
-
-    try {
-      // Fetch level distribution (lightweight query)
-      const levels = await fetchDepartmentLevels(deptName, { signal: abortController.signal });
-      
-      if (abortController.signal.aborted) return undefined;
-
-      setDepartments((prev) =>
-        prev.map((dept) =>
-          dept.name === deptName
-            ? { ...dept, levels, loading: false }
-            : dept
-        )
-      );
-      
-      return levels; // Return the loaded levels for use by caller
-    } catch (err) {
-      if (abortController.signal.aborted) return undefined;
-      console.error(`Failed to load levels for ${deptName}:`, err);
-      setDepartments((prev) =>
-        prev.map((dept) =>
-          dept.name === deptName ? { ...dept, loading: false, error: true } : dept
-        )
-      );
-      return undefined;
-    } finally {
-      const current = abortControllersRef.current.get(key);
-      if (current === abortController) {
-        abortControllersRef.current.delete(key);
-        if (abortController.signal.aborted) {
-          // Reset loading to false if this request was aborted and is still the latest for this key
-          setDepartments((prev) =>
-            prev.map((dept) =>
-              dept.name === deptName ? { ...dept, loading: false } : dept
-            )
-          );
-        }
-      }
-    }
-  }, []);
-
-  // Load courses for a specific department and level
-  const loadLevelCourses = React.useCallback(async (deptName: string, level: string) => {
-    // Cancel previous request for this department-level combination
-    const key = `courses-${deptName}-${level}`;
-    abortControllersRef.current.get(key)?.abort();
-    const abortController = new AbortController();
-    abortControllersRef.current.set(key, abortController);
-
-    // Set loading state for this specific level
-    setDepartments((prev) =>
-      prev.map((dept) => {
-        if (dept.name !== deptName) return dept;
-        
-        const coursesByLevel = dept.coursesByLevel || {};
-        return {
-          ...dept,
-          coursesByLevel: {
-            ...coursesByLevel,
-            [level]: {
-              courses: coursesByLevel[level]?.courses || [],
-              loading: true,
-              error: false,
-            }
-          }
-        };
-      })
-    );
-
-    try {
-      // Fetch courses for specific department + level (precise query)
-      const response = await fetchCourses({
-        page: 1,
-        pageSize: 100, // Should be enough for one level
-        departments: [deptName],
-        level: [level === "Other" ? "" : level], // Handle "Other" case
-        ordering: "-rating_score",
-      }, { signal: abortController.signal });
-      
-      if (abortController.signal.aborted) return;
-
-      // Store courses in per-level cache
-      setDepartments((prev) =>
-        prev.map((dept) => {
-          if (dept.name !== deptName) return dept;
-          
-          const coursesByLevel = dept.coursesByLevel || {};
-          return {
-            ...dept,
-            coursesByLevel: {
-              ...coursesByLevel,
-              [level]: {
-                courses: response.results,
-                loading: false,
-                error: false,
-              }
-            }
-          };
-        })
-      );
-    } catch (err) {
-      if (abortController.signal.aborted) return;
-      console.error(`Failed to load courses for ${deptName} level ${level}:`, err);
-      
-      // Set error state for this specific level
-      setDepartments((prev) =>
-        prev.map((dept) => {
-          if (dept.name !== deptName) return dept;
-          
-          const coursesByLevel = dept.coursesByLevel || {};
-          return {
-            ...dept,
-            coursesByLevel: {
-              ...coursesByLevel,
-              [level]: {
-                courses: coursesByLevel[level]?.courses || [],
-                loading: false,
-                error: true,
-              }
-            }
-          };
-        })
-      );
-    } finally {
-      const current = abortControllersRef.current.get(key);
-      if (current === abortController) {
-        abortControllersRef.current.delete(key);
-        if (abortController.signal.aborted) {
-          // Reset level-specific loading to false if this request was aborted and is still the latest for this key
-          setDepartments((prev) =>
-            prev.map((dept) => {
-              if (dept.name !== deptName) return dept;
-              const coursesByLevel = dept.coursesByLevel || {};
-              const prevLevel = coursesByLevel[level] || { courses: [] };
-              return {
-                ...dept,
-                coursesByLevel: {
-                  ...coursesByLevel,
-                  [level]: {
-                    ...prevLevel,
-                    loading: false,
-                  },
-                },
-              };
-            })
-          );
-        }
-      }
-    }
-  }, []);
-
-  // Auto-load levels when a department is selected
-  React.useEffect(() => {
-    if (!selectedDepartment || loading || departments.length === 0) return;
-    
-    const dept = departments.find((d) => d.name === selectedDepartment);
-    if (!dept) return;
-    
-    // Load levels if not already loaded or loading
-    if (!dept.levels && !dept.loading) {
-      loadDepartmentLevels(selectedDepartment);
-    }
-  }, [selectedDepartment, loading, departments, loadDepartmentLevels]);
-
-  // Auto-load courses when a level is selected and levels are available
-  React.useEffect(() => {
-    if (!selectedDepartment || !selectedLevel || loading || departments.length === 0) return;
-    
-    const dept = departments.find((d) => d.name === selectedDepartment);
-    if (!dept?.levels || dept.loading) return;
-    
-    // Check if the selected level exists in the loaded levels
-    const levelExists = dept.levels.some(l => l.level === selectedLevel);
-    if (!levelExists) return;
-    
-    // Check if courses for this level are already cached
-    const levelCache = dept.coursesByLevel?.[selectedLevel];
-    if (levelCache?.courses && levelCache.courses.length > 0) {
-      // Already have data for this level, no need to reload
-      return;
-    }
-    
-    // Check if already loading for this level
-    if (levelCache?.loading) {
-      return;
-    }
-    
-    // Load courses for the selected level
-    loadLevelCourses(selectedDepartment, selectedLevel);
-  }, [selectedDepartment, selectedLevel, loading, departments, loadLevelCourses]);
-
-  // Handle department selection
   const handleDepartmentClick = React.useCallback(
     (deptName: string) => {
       setSelectedDepartment(deptName);
       setSelectedLevel(null); // Reset level selection
       setMobileStep(2); // Go to level selection on mobile
-      
-      // Save to session storage
+
       sessionStorage.setItem('courses_selectedDepartment', deptName);
       sessionStorage.removeItem('courses_selectedLevel');
-      
-      // Note: levels will be auto-loaded by the effect above
+
     },
     []
   );
 
-  // Handle level selection
   const handleLevelClick = React.useCallback(
     (level: string) => {
       if (!selectedDepartment) return;
       
       setSelectedLevel(level);
       setMobileStep(3); // Go to courses on mobile
-      
-      // Save to session storage
+
       sessionStorage.setItem('courses_selectedLevel', level);
-      
-      // Note: courses will be auto-loaded by the effect above
+
     },
     [selectedDepartment]
   );
 
-  // Handle mobile back navigation
   const handleMobileBack = React.useCallback(() => {
     if (mobileStep === 3) {
       setMobileStep(2);
@@ -328,47 +80,22 @@ export default function CourseBrowsePage() {
     }
   }, [mobileStep]);
 
-  // Get levels for selected department (from loaded data)
-  const selectedDeptLevels = React.useMemo(() => {
-    if (!selectedDepartment) return [];
-    const dept = departments.find((d) => d.name === selectedDepartment);
-    return dept?.levels || [];
-  }, [selectedDepartment, departments]);
-
-  // Get courses for selected level (from per-level cache)
-  const selectedLevelCourses = React.useMemo(() => {
-    if (!selectedDepartment || !selectedLevel) return [];
-    const dept = departments.find((d) => d.name === selectedDepartment);
-    return dept?.coursesByLevel?.[selectedLevel]?.courses || [];
-  }, [selectedDepartment, selectedLevel, departments]);
-  
-  // Get loading/error state for selected level
-  const selectedLevelLoading = React.useMemo(() => {
-    if (!selectedDepartment || !selectedLevel) return false;
-    const dept = departments.find((d) => d.name === selectedDepartment);
-    return dept?.coursesByLevel?.[selectedLevel]?.loading || false;
-  }, [selectedDepartment, selectedLevel, departments]);
-  
-  const selectedLevelError = React.useMemo(() => {
-    if (!selectedDepartment || !selectedLevel) return false;
-    const dept = departments.find((d) => d.name === selectedDepartment);
-    return dept?.coursesByLevel?.[selectedLevel]?.error || false;
-  }, [selectedDepartment, selectedLevel, departments]);
-
-  // Handle retry after error
-  const handleRetry = React.useCallback(async () => {
-    setError(null);
-    setLoading(true);
-    try {
-      const deptInfos = await fetchCourseDepartmentsWithCounts();
-      setDepartments(deptInfos);
-    } catch (err) {
-      console.error("Retry failed:", err);
-      setError("common.loadFailedRetry");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const courseResults = (
+    <div className="space-y-3 lg:max-h-[600px] lg:overflow-y-auto lg:pr-2">
+      {courses.items.map(course => (
+        <CoursePreviewCard key={course.courseId} {...course} />
+      ))}
+      {courses.loading || levels.loading ? (
+        <Loader2 className="w-6 h-6 animate-spin text-primary mx-auto" />
+      ) : courses.error ? (
+        <Button variant="outline" onClick={courses.loadMore}>{t("common.loadFailedRetry")}</Button>
+      ) : courses.hasMore ? (
+        <Button variant="outline" onClick={courses.loadMore}>{t("search.loadMore")}</Button>
+      ) : !courses.items.length && (
+        <p className="py-12 text-center text-sm text-muted-foreground">{t("courses.byDepartment.noCourses")}</p>
+      )}
+    </div>
+  );
 
   return (
     <>
@@ -417,7 +144,7 @@ export default function CourseBrowsePage() {
                 {/* Error State */}
                 {error && !loading && (
                   <div className="flex flex-col items-center justify-center py-12 gap-4">
-                    <p className="text-destructive">{t(error)}</p>
+                    <p className="text-destructive">{t("common.loadFailedRetry")}</p>
                     <button
                       onClick={handleRetry}
                       className="px-4 py-2 bg-primary text-primary-foreground rounded-md hover:bg-primary/90 transition-colors"
@@ -477,12 +204,13 @@ export default function CourseBrowsePage() {
                           </div>
                         ) : (
                           <div className="space-y-1 max-h-[600px] overflow-y-auto pr-2">
-                            {departments.find(d => d.name === selectedDepartment)?.loading && (
+                            {levels.loading && (
                               <div className="flex items-center justify-center py-8">
                                 <Loader2 className="w-5 h-5 animate-spin text-primary" />
                               </div>
                             )}
-                            {selectedDeptLevels.map(({ level, count }) => (
+                            {levels.error && <Button variant="outline" onClick={levels.retry}>{t("common.loadFailedRetry")}</Button>}
+                          {selectedDeptLevels.map(({ level, count }) => (
                               <button
                                 key={level}
                                 onClick={() => handleLevelClick(level)}
@@ -522,41 +250,7 @@ export default function CourseBrowsePage() {
                               {t("courses.byDepartment.selectLevelFirst")}
                             </p>
                           </div>
-                        ) : selectedLevelLoading ? (
-                          <div className="flex items-center justify-center py-12">
-                            <Loader2 className="w-6 h-6 animate-spin text-primary" />
-                          </div>
-                        ) : selectedLevelError ? (
-                          <div className="flex items-center justify-center py-12 text-center">
-                            <p className="text-sm text-destructive">
-                              {t("common.loadFailedRetry")}
-                            </p>
-                          </div>
-                        ) : selectedLevelCourses.length === 0 ? (
-                          <div className="flex items-center justify-center py-12 text-center">
-                            <p className="text-sm text-muted-foreground">
-                              {t("courses.byDepartment.noCourses")}
-                            </p>
-                          </div>
-                        ) : (
-                          <div className="space-y-3 max-h-[600px] overflow-y-auto pr-2">
-                            {selectedLevelCourses.map((course) => (
-                              <CoursePreviewCard
-                                key={course.courseId}
-                                courseId={course.courseId}
-                                subjectCode={course.subjectCode}
-                                title={course.title}
-                                term={course.term}
-                                terms={course.terms}
-                                rating={course.rating}
-                                attributes={course.attributes}
-                                teachers={course.teachers}
-                                department={course.department}
-                                lastUpdated={course.lastUpdated}
-                              />
-                            ))}
-                          </div>
-                        )}
+                      ) : courseResults}
                       </div>
                     </div>
 
@@ -616,7 +310,7 @@ export default function CourseBrowsePage() {
                             <span className="text-sm font-medium text-primary">{formatDepartmentTitle(selectedDepartment)}</span>
                           </div>
                           
-                          {departments.find(d => d.name === selectedDepartment)?.loading ? (
+                          {levels.loading ? (
                             <div className="flex items-center justify-center py-8">
                               <Loader2 className="w-5 h-5 animate-spin text-primary" />
                             </div>
@@ -672,41 +366,7 @@ export default function CourseBrowsePage() {
                             <span>{t("courses.byDepartment.levelLabel", { level: selectedLevel })}</span>
                           </div>
                           
-                          {selectedLevelLoading ? (
-                            <div className="flex items-center justify-center py-12">
-                              <Loader2 className="w-6 h-6 animate-spin text-primary" />
-                            </div>
-                          ) : selectedLevelError ? (
-                            <div className="flex items-center justify-center py-12 text-center">
-                              <p className="text-sm text-destructive">
-                                {t("common.loadFailedRetry")}
-                              </p>
-                            </div>
-                          ) : selectedLevelCourses.length === 0 ? (
-                            <div className="flex items-center justify-center py-12 text-center">
-                              <p className="text-sm text-muted-foreground">
-                                {t("courses.byDepartment.noCourses")}
-                              </p>
-                            </div>
-                          ) : (
-                            <div className="space-y-3">
-                              {selectedLevelCourses.map((course) => (
-                                <CoursePreviewCard
-                                  key={course.courseId}
-                                  courseId={course.courseId}
-                                  subjectCode={course.subjectCode}
-                                  title={course.title}
-                                  term={course.term}
-                                  terms={course.terms}
-                                  rating={course.rating}
-                                  attributes={course.attributes}
-                                  teachers={course.teachers}
-                                  department={course.department}
-                                  lastUpdated={course.lastUpdated}
-                                />
-                              ))}
-                            </div>
-                          )}
+                          {courseResults}
                         </div>
                       )}
                     </div>

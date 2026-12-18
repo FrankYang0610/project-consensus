@@ -1,6 +1,7 @@
 "use client";
 
-import * as React from "react";
+import Link from "next/link";
+import { useResource } from "@/hooks/use-resource";
 import { Suspense } from "react";
 import { SiteNavigation } from "@/components/SiteNavigation";
 import { ForumPostPreviewCard } from "@/components/ForumPostPreviewCard";
@@ -9,21 +10,19 @@ import { useI18n } from "@/hooks/use-i18n";
 import CreateForumPostButton from "@/components/CreateForumPostButton";
 import { useApp } from "@/contexts/AppContext";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Info } from "lucide-react";
 import { toggleLikeForumPost, fetchForumPosts } from "@/lib/api/forum-post";
 import { fetchCourseReviews } from "@/lib/api/course";
-import type { ForumPost, CourseReview, FetchForumPostsParams } from "@/types";
+import type { ForumPost, FetchForumPostsParams } from "@/types";
 import { useInfiniteList } from "@/hooks/use-infinite-list";
 import { ForumFilterBar } from "@/components/ForumFilterBar";
-import { useSearchParams, useRouter } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 
 function HomePageContent() {
   const { t } = useI18n();
   const { user } = useApp();
   const searchParams = useSearchParams();
-  const router = useRouter();
 
   // URL is the single source of truth for filters
   const orderingParam = searchParams.get("ordering") || undefined;
@@ -34,70 +33,29 @@ function HomePageContent() {
     items: posts,
     setItems: setPosts,
     loaderRef,
-    hasMore,
     error: loadError,
-    setError: setLoadError,
     loadMore,
-    reset,
   } = useInfiniteList<ForumPost, FetchForumPostsParams>({
     pageFetcher: fetchForumPosts,
-    // Initialize from URL to avoid a redundant first reset
-    initialParams: {
-      page: 1,
-      pageSize: 12,
+
+    params: {
       ...(orderingParam ? { ordering: orderingParam } : {}),
       ...(searchQuery ? { search: searchQuery } : {}),
       ...(tagParams.length ? { tags: tagParams } : {}),
     },
     pageSize: 12,
     dedupeKey: (p) => p.id,
-    cacheKey: "home-forum-posts",  // Cache key for sessionStorage
   });
 
-  // Light-weight lock to prevent UI and backend state from fighting when "clicking like/unlike" multiple times
-  const postLikeInFlightRef = React.useRef<Set<string>>(new Set());
+  async function handleLike(id: string) {
+    const updated = await toggleLikeForumPost(id);
+    setPosts(rows => rows.map(post => post.id === id ? updated : post));
+  }
 
-  const handleLike = React.useCallback((id: string) => {
-    const target = posts.find(p => p.id === id);
-    if (!target) return;
-    if (postLikeInFlightRef.current.has(id)) return;
-    postLikeInFlightRef.current.add(id);
+  const latest = useResource("latest-reviews", init =>
+    fetchCourseReviews({ page: 1, pageSize: 10, ordering: "-updated_at" }, init));
+  const latestReviews = latest.data?.results ?? [];
 
-    const wasLiked = target.isLiked ?? false;
-    const prevLikes = target.likesCount ?? 0;
-    const willLike = !wasLiked;
-
-    // Optimistic UI update
-    setPosts(prev => prev.map(p => p.id === id
-      ? { ...p, isLiked: willLike, likesCount: Math.max(0, (p.likesCount ?? 0) + (willLike ? 1 : -1)) }
-      : p
-    ));
-
-    toggleLikeForumPost(id)
-      .then((data) => {
-        setPosts(prev => prev.map(p => p.id === id
-          ? { ...p, isLiked: !!data.isLiked, likesCount: Math.max(0, data.likesCount) }
-          : p
-        ));
-        postLikeInFlightRef.current.delete(id);
-      })
-      .catch(() => {
-        setPosts(prev => prev.map(p => p.id === id
-          ? { ...p, isLiked: wasLiked, likesCount: Math.max(0, prevLikes) }
-          : p
-        ));
-        postLikeInFlightRef.current.delete(id);
-      });
-  }, [posts, setPosts]);
-
-  const visiblePosts = posts; // All loaded posts are shown
-
-  // Latest course reviews for horizontal scroller
-  const [latestReviews, setLatestReviews] = React.useState<CourseReview[]>([]);
-  const [latestReviewsLoading, setLatestReviewsLoading] = React.useState(false);
-  const [latestReviewsError, setLatestReviewsError] = React.useState(false);
-
-  // Helper: map ordering to sort key for UI
   const mapOrderingToSort = (ordering?: string): string => {
     switch (ordering) {
       case "-created_at":
@@ -115,57 +73,12 @@ function HomePageContent() {
 
   const initialSort = mapOrderingToSort(orderingParam);
 
-  // Fetch latest course reviews (top 10 by created_at desc)
-  React.useEffect(() => {
-    let cancelled = false;
-    async function loadLatestReviews() {
-      setLatestReviewsLoading(true);
-      setLatestReviewsError(false);
-      try {
-        const res = await fetchCourseReviews({
-          page: 1,
-          pageSize: 10,
-          ordering: "-updated_at",
-        });
-        if (!cancelled) { setLatestReviews(res.results ?? []); }
-      } catch (err) {
-        console.error("Failed to load latest course reviews:", err);
-        if (!cancelled) { setLatestReviewsError(true); }
-      } finally {
-        if (!cancelled) { setLatestReviewsLoading(false); }
-      }
-    }
-    loadLatestReviews();
-    return () => { cancelled = true; };
-  }, []);
-
-  const goToLatestReviewsPage = React.useCallback(() => {
-    router.push("/courses/latest-reviews");
-  }, [router]);
-
-  // React to URL changes by resetting the list (skip initial run to avoid duplicate fetch)
-  const didInitRef = React.useRef(false);
-  React.useEffect(() => {
-    const nextParams: FetchForumPostsParams = {
-      page: 1,
-      pageSize: 12,
-      ...(orderingParam ? { ordering: orderingParam } : {}),
-      ...(searchQuery ? { search: searchQuery } : {}),
-      ...(tagParams.length ? { tags: tagParams } : {}),
-    };
-    if (!didInitRef.current) {
-      didInitRef.current = true;
-      return;
-    }
-    reset(nextParams);
-  }, [orderingParam, searchQuery, JSON.stringify([...tagParams].sort()), reset]);
-
   return (
     <>
       <div className="w-full px-4 sm:px-6 lg:px-8 pt-0 pb-6">
         <div className="max-w-7xl mx-auto mb-4 space-y-4">
-          {/* Horizontal latest course reviews scroller */}
-          {!latestReviewsError && (latestReviews.length > 0 || latestReviewsLoading) && (
+          {latest.error && <Button variant="outline" onClick={latest.retry}>{t('common.loadFailedRetry')}</Button>}
+          {(latestReviews.length > 0 || latest.loading) && (
             <section aria-label={t("courses.latestReviews.title")}>
               <div className="flex items-center justify-between mb-2">
                 <h2 className="text-base font-semibold">
@@ -173,7 +86,7 @@ function HomePageContent() {
                 </h2>
               </div>
               <div className="grid grid-flow-col auto-cols-[minmax(320px,380px)] sm:auto-cols-[minmax(360px,420px)] lg:auto-cols-[minmax(380px,460px)] gap-4 overflow-x-auto pb-2 pl-2 sm:pl-3">
-                {latestReviewsLoading && latestReviews.length === 0 ? (
+                {latest.loading ? (
                   Array.from({ length: 3 }).map((_, index) => (
                     <div
                       key={index}
@@ -191,16 +104,15 @@ function HomePageContent() {
                       />
                     ))}
                     {/* "View more" card at the end of the scroller */}
-                    <Card
+                    <Link href="/courses/latest-reviews"
                       className="flex h-full min-h-[220px] cursor-pointer items-center justify-center border-dashed border-muted-foreground/40 bg-background/80 hover:border-primary/60 hover:bg-primary/5 transition-colors"
-                      onClick={goToLatestReviewsPage}
                     >
-                      <CardContent className="flex h-full w-full flex-col items-center justify-center py-5">
+                      <div className="flex h-full w-full flex-col items-center justify-center py-5">
                         <p className="text-sm font-semibold text-foreground text-center">
                           {t("courses.latestReviews.viewMoreCourseReviews")}
                         </p>
-                      </CardContent>
-                    </Card>
+                      </div>
+                    </Link>
                   </>
                 )}
               </div>
@@ -215,6 +127,7 @@ function HomePageContent() {
               </AlertDescription>
             </Alert>
             <ForumFilterBar
+              key={searchParams.toString()}
               initialSort={initialSort}
               initialSearch={searchQuery ?? ""}
               initialTags={tagParams}
@@ -222,7 +135,7 @@ function HomePageContent() {
           </div>
         </div>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 max-w-7xl mx-auto">
-          {visiblePosts.map(post => (
+          {posts.map(post => (
             <ForumPostPreviewCard key={post.id} post={post} onLike={handleLike} currentUserId={user?.id} />
           ))}
         </div>
@@ -233,13 +146,10 @@ function HomePageContent() {
         </div>
       </div>
 
-      {loadError && (hasMore || visiblePosts.length === 0) && (
+      {loadError && (
         <Button
           className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 bg-red-600 hover:bg-red-700 text-white"
-          onClick={() => {
-            setLoadError(false);
-            loadMore();
-          }}
+          onClick={loadMore}
         >
           {t('common.loadFailedRetry')}
         </Button>
@@ -250,7 +160,6 @@ function HomePageContent() {
 
 // Loading component
 function HomePageLoading() {
-  const { t } = useI18n();
 
   return (
     <div className="w-full p-6 pt-0">
@@ -268,7 +177,6 @@ function HomePageLoading() {
 
 // Main component
 export default function HomePage() {
-  const { t } = useI18n();
 
   return (
     <>

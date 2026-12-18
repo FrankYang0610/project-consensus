@@ -15,7 +15,6 @@ import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardFooter } from "@/components/ui/card";
 import { useI18n } from "@/hooks/use-i18n";
 import { useRouter } from "next/navigation";
-import { ForumPost } from "@/types";
 import { createForumPost } from "@/lib/api/forum-post";
 import { useApp } from "@/contexts/AppContext";
 
@@ -32,7 +31,7 @@ export default function NewForumPostPage() {
     if (!isLoggedIn) {
       openLoginModal();
     }
-  }, [isLoggedIn, isLoading, router]);
+  }, [isLoggedIn, isLoading, openLoginModal]);
   const [title, setTitle] = React.useState("");
   const [content, setContent] = React.useState("");
   const [tags, setTags] = React.useState<string[]>([]);
@@ -40,10 +39,12 @@ export default function NewForumPostPage() {
 
   // 表单状态管理 / Form state management
   const [isSubmitting, setIsSubmitting] = React.useState(false);
+  const [uploading, setUploading] = React.useState(false);
   const [errors, setErrors] = React.useState<{
     title?: string;
     content?: string;
     tags?: string;
+    submit?: string;
   }>({});
 
   // Scroll to top when component mounts
@@ -103,9 +104,8 @@ export default function NewForumPostPage() {
       };
       const created = await createForumPost(payload);
       router.push(`/post/${created.id}`);
-    } catch (error) {
-      console.error("提交帖子时出错 / Error submitting post:", error);
-    } finally {
+    } catch {
+      setErrors({ submit: t("post.saveFailed") });
       setIsSubmitting(false);
     }
   };
@@ -142,6 +142,8 @@ export default function NewForumPostPage() {
 
                   <div className="mb-4">
                     <RichTextEditor
+                      onUploadingChange={setUploading}
+                      disabled={isSubmitting}
                       value={content}
                       onChange={(value) => {
                         setContent(value);
@@ -151,7 +153,6 @@ export default function NewForumPostPage() {
                         }
                       }}
                       placeholder={t("post.contentPlaceholder")}
-                      className="prose max-w-none"
                     />
                     {errors.content && (
                       <p className="text-red-500 text-sm mt-1">{errors.content}</p>
@@ -174,11 +175,10 @@ export default function NewForumPostPage() {
                       <p className="text-red-500 text-sm mt-1">{errors.tags}</p>
                     )}
                   </div>
-
-                  { /* NOTE: Images are embedded as Base64 for now. TODO: server upload. */}
                 </CardContent>
-                <CardFooter className="gap-3">
-                  <div className="flex items-center gap-2 mr-auto">
+                {errors.submit && <p role="alert" className="px-6 text-sm text-destructive">{errors.submit}</p>}
+                <CardFooter className="flex-wrap gap-3">
+                  <div className="mr-auto flex w-full items-center gap-2 sm:w-auto">
                     <Checkbox id="anonymous" checked={isAnonymous} onCheckedChange={(v) => setIsAnonymous(Boolean(v))} />
                     <Label htmlFor="anonymous" className="text-sm cursor-pointer select-none">
                       {t("post.postAnonymously") || "Post anonymously"}
@@ -188,7 +188,7 @@ export default function NewForumPostPage() {
                     onClick={handleSubmit}
                     // 未登录时禁用提交按钮；登录后或加载完成才可用
                     // Disable submit when not logged in; enable only after login or when loading finished
-                    disabled={isSubmitting || isLoading || !isLoggedIn}
+                    disabled={uploading || isSubmitting || isLoading || !isLoggedIn}
                     // 禁用时视觉置灰（背景/文字/阴影）
                     // Visually gray out when disabled (background/text/shadow)
                     className="min-w-[100px] disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100 disabled:shadow-none"

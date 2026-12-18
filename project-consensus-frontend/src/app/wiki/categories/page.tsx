@@ -1,15 +1,13 @@
-import React from 'react';
 import WikiCategoryList from '@/components/wiki/WikiCategoryList';
-import type { LanguageCode } from '@/types/wiki';
+import WikiFrame from '@/components/wiki/WikiFrame';
+import { wikiQuery, type WikiRouteProps } from '@/lib/wiki';
 
-export default async function WikiCategoriesPage({ searchParams }: { searchParams?: Record<string, string | string[] | undefined> }) {
-  const language = (searchParams?.language as LanguageCode | undefined) ?? undefined;
+export default async function WikiCategoriesPage({ searchParams }: WikiRouteProps) {
+  const { language } = wikiQuery(await searchParams);
   return (
-    <div>
-      <div className="mb-6 flex items-center">
-        <h1 className="text-xl font-bold">Categories</h1>
-      </div>
+    <WikiFrame language={language}>
+      <h1 className="mb-6 text-xl font-bold">Categories</h1>
       <WikiCategoryList language={language} />
-    </div>
+    </WikiFrame>
   );
 }

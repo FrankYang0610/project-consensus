@@ -17,9 +17,7 @@ export function useI18n() {
   const changeLanguage = (newLanguage: Language) => {
     const normalized = normalizeLanguage(newLanguage) || defaultLanguage;
     // 持久化用户选择 | Persist user choice
-    try {
-      localStorage.setItem('language', normalized);
-    } catch { }
+    localStorage.setItem('language', normalized);
     i18n.changeLanguage(normalized);
     if (typeof document !== 'undefined' && document.documentElement.lang !== normalized) {
       document.documentElement.lang = normalized;

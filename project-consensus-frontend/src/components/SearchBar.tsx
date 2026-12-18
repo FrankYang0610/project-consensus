@@ -4,7 +4,7 @@ import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
 import { useDebounce } from '@/hooks/use-debounce';
 import { searchSuggestions } from '@/lib/api/search';
-import { SearchResult } from '@/types/search';
+import { useResource } from '@/hooks/use-resource';
 import { stripHtml, getHighlightParts, getSearchTypeLabel, validateSearchQuery, type TextPart } from '@/lib/search-utils';
 import { useI18n } from '@/hooks/use-i18n';
 import Link from 'next/link';
@@ -45,9 +45,7 @@ export function SearchBar({
   const { t } = useI18n();
   const router = useRouter();
   const [searchQuery, setSearchQuery] = useState('');
-  const [suggestions, setSuggestions] = useState<SearchResult[]>([]);
   const [showDropdown, setShowDropdown] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(-1);
   const debouncedQuery = useDebounce(searchQuery, liveSearchDelay);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -60,27 +58,11 @@ export function SearchBar({
     }
   }, [debouncedQuery, enableLiveSearch, onSubmit]);
 
-  // Fetch suggestions when query changes
-  useEffect(() => {
-    if (showSuggestions && debouncedQuery.trim()) {
-      setIsLoading(true);
-      searchSuggestions(debouncedQuery, 5)
-        .then((response) => {
-          setSuggestions(response.results);
-          setShowDropdown(response.results.length > 0);
-          setIsLoading(false);
-        })
-        .catch(() => {
-          setSuggestions([]);
-          setShowDropdown(false);
-          setIsLoading(false);
-        });
-    } else {
-      setSuggestions([]);
-      setShowDropdown(false);
-      setIsLoading(false);
-    }
-  }, [debouncedQuery, showSuggestions]);
+  const activeQuery = showDropdown && showSuggestions && searchQuery === debouncedQuery
+    ? debouncedQuery.trim() : '';
+  const { data, loading: isLoading } = useResource(activeQuery || null, init =>
+    searchSuggestions(activeQuery, 5, init));
+  const suggestions = data?.results ?? [];
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -106,17 +88,16 @@ export function SearchBar({
 
       setShowDropdown(false);
       if (onSubmit) {
-        onSubmit(validation.sanitizedValue!);
+        onSubmit(validation.sanitizedValue);
       } else {
         // Default behavior - navigate to search page
-        router.push(`/search?q=${encodeURIComponent(validation.sanitizedValue!)}`);
+        router.push(`/search?q=${encodeURIComponent(validation.sanitizedValue)}`);
       }
     }
   };
 
   const clearSearch = () => {
     setSearchQuery('');
-    setSuggestions([]);
     setShowDropdown(false);
     setSelectedIndex(-1);
     // Clear search results immediately
@@ -134,7 +115,7 @@ export function SearchBar({
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       setSelectedIndex((prev) => (prev > 0 ? prev - 1 : -1));
-    } else if (e.key === 'Enter' && selectedIndex >= 0) {
+    } else if (e.key === 'Enter' && suggestions[selectedIndex]) {
       e.preventDefault();
       const selected = suggestions[selectedIndex];
       router.push(selected.url);
@@ -154,7 +135,11 @@ export function SearchBar({
             ref={inputRef}
             type="text"
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={e => {
+              setSearchQuery(e.target.value);
+              setShowDropdown(true);
+              setSelectedIndex(-1);
+            }}
             onKeyDown={handleKeyDown}
             placeholder={typeof placeholder === 'string' && placeholder.startsWith('search.') ? t(placeholder) : placeholder}
             className={cn(
@@ -182,6 +167,7 @@ export function SearchBar({
           <div className="max-h-[400px] overflow-y-auto">
             {suggestions.map((suggestion, index) => (
               <Link
+                prefetch={false}
                 key={`${suggestion.type}-${suggestion.id}`}
                 href={suggestion.url}
                 onClick={() => setShowDropdown(false)}
@@ -208,6 +194,7 @@ export function SearchBar({
             ))}
           </div>
           <Link
+            prefetch={false}
             href={`/search?q=${encodeURIComponent(searchQuery)}`}
             onClick={() => setShowDropdown(false)}
             className="block px-4 py-2 text-sm text-center text-primary hover:bg-accent border-t font-medium"

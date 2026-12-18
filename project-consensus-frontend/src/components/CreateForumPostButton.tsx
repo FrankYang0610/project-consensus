@@ -6,13 +6,11 @@ import { Plus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useI18n } from "@/hooks/use-i18n"
 import { useApp } from "@/contexts/AppContext"
-import { useRouter } from "next/navigation"
 
 export default function CreateForumPostButton() {
   const pathname = usePathname()
   const { t } = useI18n()
   const { isLoggedIn, openLoginModal } = useApp()
-  const router = useRouter()
 
   if (pathname !== "/") return null
 

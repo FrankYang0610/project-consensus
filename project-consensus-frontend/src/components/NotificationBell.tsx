@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Bell } from "lucide-react";
 import { useI18n } from "@/hooks/use-i18n";
 import { useApp } from "@/contexts/AppContext";
-import { fetchUnreadCount, fetchSSEStatus, openNotificationSSE } from "@/lib/api/notification";
+import { fetchUnreadCount, openNotificationSSE, readEvent } from "@/lib/api/notification";
 import { cn } from "@/lib/utils";
 
 export function NotificationBell() {
@@ -15,62 +15,31 @@ export function NotificationBell() {
 
   React.useEffect(() => {
     if (!isLoggedIn) return;
-    let es: EventSource | null = null;
-    let cancelled = false;
-    (async () => {
-      // Always fetch unread count first (works regardless of SSE status)
+
+    let request: AbortController;
+    let stream: EventSource | undefined;
+    const refresh = async () => {
+      request?.abort();
+      request = new AbortController();
+      const { signal } = request;
       try {
-        const n = await fetchUnreadCount();
-        if (!cancelled) setUnread(n);
-      } catch {
-        // ignore
-      }
-
-      // Check if SSE is enabled on the server before attempting connection
-      let sseEnabled = false;
-      try {
-        sseEnabled = await fetchSSEStatus();
-      } catch {
-        // If status check fails, assume SSE is disabled
-        sseEnabled = false;
-      }
-
-      // Only connect to SSE if it's enabled
-      if (sseEnabled) {
-        try {
-          // Session cookie-based SSE
-          const newEs = await openNotificationSSE();
-
-          // Check if component was unmounted while waiting for SSE connection
-          if (cancelled) {
-            newEs.close();
-            return;
-          }
-
-          es = newEs;
-          es.onmessage = (evt) => {
-            try {
-              const data = JSON.parse(evt.data || "{}");
-              if (data && data.type === "notification" && typeof data.unreadCount === "number") {
-                setUnread(data.unreadCount);
-              }
-            } catch {
-              // Ignore JSON parse errors from malformed or irrelevant SSE data.
-              // Only well-formed notification messages are processed; others can be safely ignored.
-            }
-          };
-          es.onerror = () => {
-            // Browser may auto-reconnect. We don't need special handling.
-          };
-        } catch {
-          // ignore SSE failure in non-HTTP environments
+        const { count, sseEnabled } = await fetchUnreadCount(signal);
+        if (signal.aborted) return;
+        setUnread(count);
+        if (sseEnabled && !stream) {
+          stream = openNotificationSSE();
+          stream.onmessage = ({ data }) => setUnread(JSON.parse(data).unreadCount);
         }
+      } catch {
+        if (!signal.aborted) console.warn('Unread count unavailable');
       }
-      // When SSE is disabled, unread count will only update on page refresh
-    })();
+    };
+    void refresh();
+    window.addEventListener(readEvent, refresh);
     return () => {
-      cancelled = true;
-      try { es?.close(); } catch {}
+      window.removeEventListener(readEvent, refresh);
+      request.abort();
+      stream?.close();
     };
   }, [isLoggedIn]);
 
@@ -78,13 +47,14 @@ export function NotificationBell() {
 
   return (
     <Link
+      prefetch={false}
       href="/notifications"
       className={cn(
         "relative inline-flex items-center justify-center w-9 h-9 rounded-md",
         "hover:bg-accent transition-colors"
       )}
-      aria-label={t("notifications.bell") || "Notifications"}
-      title={t("notifications.bell") || "Notifications"}
+      aria-label={t("notifications.bell")}
+      title={t("notifications.bell")}
     >
       <Bell className="w-5 h-5" />
       {unread > 0 && (

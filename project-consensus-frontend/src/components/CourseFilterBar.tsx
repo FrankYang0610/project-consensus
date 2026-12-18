@@ -73,7 +73,6 @@ export function CourseFilterBar({ className, onApply }: CourseFilterBarProps) {
         }
       } catch (e) {
         // Best-effort; leave empty on failure
-        // eslint-disable-next-line no-console
         console.warn('Failed to load departments', e);
       }
     })();

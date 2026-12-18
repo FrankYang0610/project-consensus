@@ -17,7 +17,7 @@ export type { ValidationResult } from './validation';
 export type { ForumPost } from './forum';
 
 // 应用全局状态相关类型 / App global state related types
-export type { AppContextType, LoginResponse, ThemeMode, Language } from './app-types';
+export type { AppContextType, ThemeMode, Language } from './app-types';
 
 // 课程相关类型 / Course-related types
 export type {
@@ -79,7 +79,6 @@ export type {
   UpdateForumPostPayload,
   FetchForumCommentsParams,
   CreateForumCommentPayload,
-  UpdateForumCommentPayload,
   // Notifications API types
   NotificationItem,
   NotificationSSEEvent,

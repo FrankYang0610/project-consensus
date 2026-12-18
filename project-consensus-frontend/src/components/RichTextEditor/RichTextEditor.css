@@ -1,0 +1,55 @@
+/* CKEditor resolves these variables at the root, including for floating toolbars. */
+html:root {
+  --ck-color-base-background: var(--card);
+  --ck-color-base-foreground: var(--secondary);
+  --ck-color-base-border: var(--border);
+  --ck-color-base-border-light: var(--border);
+  --ck-color-base-text: var(--card-foreground);
+  --ck-color-base-text-light: var(--muted-foreground);
+  --ck-color-text-placeholder: var(--muted-foreground);
+  --ck-color-base-hover: var(--accent);
+  --ck-color-base-hover-strong: color-mix(in oklch, var(--primary) 12%, var(--card));
+  --ck-color-base-selected: color-mix(in oklch, var(--primary) 16%, var(--card));
+  --ck-color-base-selected-hover: color-mix(in oklch, var(--primary) 22%, var(--card));
+  --ck-color-base-active: var(--primary);
+  --ck-color-base-active-focus: var(--primary);
+  --ck-color-base-focus: var(--primary);
+  --ck-color-base-focus-shadow: color-mix(in oklch, var(--primary) 25%, transparent);
+  --ck-editor-editable-background: var(--card);
+  --ck-editor-editable-focus-shadow: inset 0 0 0 1px var(--primary);
+  --ck-editor-editable-blurred-selection-background: var(--ck-color-base-selected);
+  --ck-radius-base: var(--radius);
+  --ck-content-font-color: var(--card-foreground);
+  --ck-content-font-family: inherit;
+  --ck-content-code-block-text-color: var(--secondary-foreground);
+  --ck-content-code-block-background: var(--secondary);
+  --ck-content-code-block-border-color: var(--border);
+  --ck-content-block-quote-border-color: var(--border);
+}
+
+/* Alt+F10 moves focus programmatically, without always matching :focus-visible. */
+.ck.ck-toolbar .ck-button:focus {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.ck.ck-editor__editable_root {
+  min-height: 150px;
+  resize: vertical;
+}
+
+.ck-content a {
+  color: color-mix(in oklch, var(--chart-2) 70%, var(--foreground));
+  text-decoration: underline;
+  text-underline-offset: 0.12em;
+}
+
+/* Restore the heading hierarchy after Tailwind's element reset. */
+.ck-content :is(h2, h3, h4) {
+  font-weight: 600;
+  margin-block: 0.5em;
+}
+
+.ck-content h2 { font-size: 1.5em; }
+.ck-content h3 { font-size: 1.25em; }
+.ck-content h4 { font-size: 1.125em; }
