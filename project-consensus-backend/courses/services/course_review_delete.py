@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.shortcuts import get_object_or_404
 
 from accounts.services import decrement_course_reviews_count
 
@@ -23,27 +24,14 @@ def delete_course_review(user: User, review: CourseReview) -> None:
         PermissionError: If user is not the author
     """
     # Check permissions
-    if review.author != user:
+    if review.author_id != user.pk:
         raise PermissionError("You can only delete your own reviews")
 
-    course = review.course
-    author_id = review.author_id
-    delete_review_images(review=review)
-
     with transaction.atomic():
-        # Ensure we only increment the deleted reviews counter when this call
-        # actually removes the review row from the database (i.e. transition
-        # from existing -> non‑existing).
-        deleted_count, _ = review.delete()
-        if deleted_count == 0:
-            # Already deleted or does not exist – no-op: do not increment
-            # counters or recompute aggregates.
-            return
-
-        if author_id:
-            transaction.on_commit(lambda: decrement_course_reviews_count(user_id=author_id, delta=1))
-
+        review = get_object_or_404(CourseReview.objects.select_for_update(), pk=review.pk, author=user)
+        course = review.course
+        delete_review_images(review=review)
+        review.delete()
+        decrement_course_reviews_count(user_id=user.pk)
         course.increment_deleted_reviews_count()
         recompute_course_aggregates_after_review_change(course=course)
-
-

@@ -49,16 +49,10 @@ class Profile(models.Model):
 
     @property
     def author_payload(self) -> dict:
-        """Return an Author-shaped dict: {"id","name","avatar"}.
-
-        - id: uses user primary key
-        - name: prefer nickname, fallback to Django username
-        - avatar: use avatar_url (may be empty)
-        """
-
+        """Public fields only, even for legacy users with email-shaped usernames."""
         return {
-            "id": str(self.user.pk),
-            "name": self.nickname or self.user.get_username(),
+            "id": str(self.user_id),
+            "name": self.nickname or "?",
             "avatar": self.avatar_url or None,
         }
 

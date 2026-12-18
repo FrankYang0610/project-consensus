@@ -53,26 +53,14 @@ PASSWORD_RESET_LINK_EXPIRED = "auth.passwordReset.linkExpired"
 PASSWORD_RESET_SUCCESS = "auth.passwordReset.success"
 
 
-def map_django_password_error(error_message: str) -> str:
-    """
-    Map Django password validation error messages to i18n error codes.
-    
-    Args:
-        error_message: Error message from Django password validators
-        
-    Returns:
-        Error code string for frontend i18n
-    """
-    error_lower = error_message.lower()
-    
-    if "too short" in error_lower or "at least" in error_lower:
-        return PASSWORD_TOO_SHORT
-    elif "too common" in error_lower or "commonly used" in error_lower:
-        return PASSWORD_TOO_COMMON
-    elif "entirely numeric" in error_lower or "only numeric" in error_lower:
-        return PASSWORD_ENTIRELY_NUMERIC
-    elif "too similar" in error_lower or "similarity" in error_lower:
-        return PASSWORD_TOO_SIMILAR
-    else:
-        # Return original message if no mapping found
-        return error_message
+# Django's ValidationError codes do not depend on the request locale.
+PASSWORD_ERRORS = {
+    "password_too_short": PASSWORD_TOO_SHORT,
+    "password_too_similar": PASSWORD_TOO_SIMILAR,
+    "password_too_common": PASSWORD_TOO_COMMON,
+    "password_entirely_numeric": PASSWORD_ENTIRELY_NUMERIC,
+}
+
+
+def password_error_keys(error):
+    return [PASSWORD_ERRORS.get(item.code, "auth.errorGeneric") for item in error.error_list]

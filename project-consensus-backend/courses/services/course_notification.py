@@ -1,106 +1,72 @@
-from __future__ import annotations
-
-import logging
-from django.utils import timezone
-
-from notifications import NotificationType
 from notifications.events import DomainEvent, emit
+from notifications.models import Notification
 
 from ..models import CourseReview, CourseReviewReply
 
-logger = logging.getLogger(__name__)
+
+def _metadata(review: CourseReview, reply: CourseReviewReply | None = None) -> dict:
+    data = {
+        "courseId": str(review.course_id),
+        "courseReviewId": str(review.pk),
+        "courseTitle": f"{review.course.subject_code} {review.course.title}",
+    }
+    if reply:
+        data["courseReviewReplyId"] = str(reply.pk)
+    return data
 
 
 def emit_notifications_for_new_reply(*, reply: CourseReviewReply, actor) -> None:
-    """Emit notifications for a new course review reply (best-effort).
-
-    - If replying to a specific reply, notify that reply's author; otherwise notify the review author.
-    - Skips when actor == recipient.
-    """
-    try:
-        review = reply.review
-        # Get the author of the reply being replied to, or the review author
-        target = reply.reply_to.author if reply.reply_to else review.author
-        if target.pk == actor.pk:
-            return
-        notification_type = (
-            NotificationType.COURSE_REVIEW_REPLY_REPLIED
-            if reply.reply_to
-            else NotificationType.COURSE_REVIEW_REPLIED
-        )
-        emit(
-            DomainEvent(
-                type=notification_type,
-                recipient_id=target.pk,
-                actor_id=actor.pk,
-                target_app="courses",
-                target_model="CourseReviewReply",
-                target_id=str(reply.pk),
-                route=f"/courses/{review.course.course_id}#review-{review.pk}",
-                metadata={
-                    "courseId": str(review.course.course_id),
-                    "courseReviewId": str(review.pk),
-                    "courseReviewReplyId": str(reply.pk),
-                    "courseTitle": f"{review.course.subject_code} {review.course.title}",
-                },
-                content_preview=reply.content,
-                referenced_content_preview=review.content,
-                created_at=reply.created_at,
-            )
-        )
-    except Exception:
-        # Best-effort; do not block business flow on notification failures
-        logger.debug("Failed to emit new reply notification", exc_info=True)
+    review = reply.review
+    parent = reply.reply_to or review
+    if parent.author_id == actor.pk:
+        return
+    kind = Notification.Type
+    emit(DomainEvent(
+        type=kind.COURSE_REVIEW_REPLY_REPLIED if reply.reply_to_id else kind.COURSE_REVIEW_REPLIED,
+        recipient_id=parent.author_id,
+        actor_id=actor.pk,
+        actor_is_anonymous=reply.is_anonymous,
+        target_app="courses",
+        target_model="CourseReviewReply",
+        target_id=str(reply.pk),
+        route=f"/courses/{review.course_id}#reply-{reply.pk}",
+        metadata=_metadata(review, reply),
+        content_preview=reply.content,
+        referenced_content_preview=parent.content,
+        created_at=reply.created_at,
+    ))
 
 
 def emit_notification_for_review_like(*, review: CourseReview, user, like) -> None:
-    """Emit notification for a course review like."""
-    if user.pk != review.author_id:
-        try:
-            emit(
-                DomainEvent(
-                    type=NotificationType.COURSE_REVIEW_LIKED,
-                    recipient_id=review.author_id,
-                    actor_id=user.pk,
-                    target_app="courses",
-                    target_model="CourseReview",
-                    target_id=str(review.pk),
-                    route=f"/courses/{review.course.course_id}#review-{review.pk}",
-                    metadata={
-                        "courseId": str(review.course.course_id),
-                        "courseReviewId": str(review.pk),
-                        "courseTitle": f"{review.course.subject_code} {review.course.title}",
-                    },
-                    referenced_content_preview=f"{review.course.subject_code} {review.course.title}",
-                    created_at=like.created_at,
-                )
-            )
-        except Exception:  # pragma: no cover - best effort
-            logger.debug("Failed to emit review like notification", exc_info=True)
+    if user.pk == review.author_id:
+        return
+    meta = _metadata(review)
+    emit(DomainEvent(
+        type=Notification.Type.COURSE_REVIEW_LIKED,
+        recipient_id=review.author_id,
+        actor_id=user.pk,
+        target_app="courses",
+        target_model="CourseReview",
+        target_id=str(review.pk),
+        route=f"/courses/{review.course_id}#review-{review.pk}",
+        metadata=meta,
+        referenced_content_preview=meta["courseTitle"],
+        created_at=like.created_at,
+    ))
 
 
 def emit_notification_for_reply_like(*, reply: CourseReviewReply, user, like) -> None:
-    """Emit notification for a course review reply like."""
-    if user.pk != reply.author_id:
-        try:
-            emit(
-                DomainEvent(
-                    type=NotificationType.COURSE_REVIEW_REPLY_LIKED,
-                    recipient_id=reply.author_id,
-                    actor_id=user.pk,
-                    target_app="courses",
-                    target_model="CourseReviewReply",
-                    target_id=str(reply.pk),
-                    route=f"/courses/{reply.review.course.course_id}#review-{reply.review.pk}",
-                    metadata={
-                        "courseId": str(reply.review.course.course_id),
-                        "courseReviewId": str(reply.review.pk),
-                        "courseReviewReplyId": str(reply.pk),
-                        "courseTitle": f"{reply.review.course.subject_code} {reply.review.course.title}",
-                    },
-                    referenced_content_preview=reply.content,
-                    created_at=like.created_at,
-                )
-            )
-        except Exception:  # pragma: no cover - best effort
-            logger.debug("Failed to emit review reply like notification", exc_info=True)
+    if user.pk == reply.author_id:
+        return
+    emit(DomainEvent(
+        type=Notification.Type.COURSE_REVIEW_REPLY_LIKED,
+        recipient_id=reply.author_id,
+        actor_id=user.pk,
+        target_app="courses",
+        target_model="CourseReviewReply",
+        target_id=str(reply.pk),
+        route=f"/courses/{reply.review.course_id}#reply-{reply.pk}",
+        metadata=_metadata(reply.review, reply),
+        referenced_content_preview=reply.content,
+        created_at=like.created_at,
+    ))

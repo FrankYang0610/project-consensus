@@ -5,6 +5,8 @@ from typing import Any, Dict, Optional
 
 from django.utils import timezone
 
+from core.rich_text import plain_text
+
 from .models import Notification
 
 
@@ -29,10 +31,7 @@ class DomainEvent:
 
 
 def emit(event: DomainEvent) -> Notification:
-    """
-    Persist a Notification row decoupled from domain models.
-    Best-effort only; upstream callers should not depend on return value for main flow.
-    """
+    """Save the inbox item in the action's transaction. Live delivery follows commit."""
     created_at = event.created_at or timezone.now()
     return Notification.objects.create(
         recipient_id=event.recipient_id,
@@ -40,8 +39,8 @@ def emit(event: DomainEvent) -> Notification:
         type=event.type,
         created_at=created_at,
         actor_is_anonymous=bool(event.actor_is_anonymous),
-        content_preview=event.content_preview or "",
-        referenced_content_preview=event.referenced_content_preview or "",
+        content_preview=plain_text(event.content_preview)[:200],
+        referenced_content_preview=plain_text(event.referenced_content_preview)[:200],
         target_app=event.target_app or "",
         target_model=event.target_model or "",
         target_id=str(event.target_id or ""),

@@ -1,280 +1,224 @@
+"""Bounded, deterministic directory search behind the legacy search-splink API.
+
+Search candidates are not identity matches.  No record-linkage probabilities,
+training data, source bindings or catalog writes are involved.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import List, Tuple
-import logging
+from functools import lru_cache
 import re
-
-from django.db import models
+import unicodedata
 
 from teachers.models import Teacher
 
-
-logger = logging.getLogger(__name__)
-
-
 _TITLE_PREFIXES = {
     "prof", "professor", "dr", "mr", "mrs", "ms", "miss",
-    "assoc", "associate", "asst", "assistant",
-    "ir", "capt"
+    "assoc", "associate", "asst", "assistant", "ir", "capt",
 }
+_MAX_QUERY_CHARACTERS = 256
+_MAX_QUERY_TOKENS = 12
+_MAX_MATCH_STATES = 2048
+
+
+def _text_tokens(raw: str) -> tuple[str, ...]:
+    text = unicodedata.normalize("NFKC", raw or "").casefold()
+    return tuple(re.findall(r"[^\W_]+", text))
 
 
 def _normalize_name(raw: str) -> str:
-    """Normalize a person's name for fuzzy matching.
+    return " ".join(t for t in _text_tokens(raw) if t not in _TITLE_PREFIXES)
 
-    - Lowercase
-    - Remove punctuation and extra whitespace
-    - Drop common title prefixes like "Prof.", "Dr"
-    - Collapse multiple spaces
+
+def _one_edit_apart(left: str, right: str) -> bool:
+    """One insertion, deletion, substitution or adjacent transposition."""
+    if abs(len(left) - len(right)) > 1:
+        return False
+    if len(left) == len(right):
+        differences = [i for i, (a, b) in enumerate(zip(left, right, strict=True)) if a != b]
+        if len(differences) == 1:
+            return True
+        if len(differences) == 2:
+            a, b = differences
+            return b == a + 1 and left[a] == right[b] and left[b] == right[a]
+        return False
+    shorter, longer = sorted((left, right), key=len)
+    i = 0
+    while i < len(shorter) and shorter[i] == longer[i]:
+        i += 1
+    return shorter[i:] == longer[i + 1:]
+
+
+def _token_cost(query: str, candidate: str, *, typo: bool) -> int | None:
+    if query == candidate:
+        return 0
+    # A single Latin initial must be a whole token. Chinese names may be
+    # searched by a literal surname inside an unsegmented name token.
+    if any("\u3400" <= c <= "\u9fff" for c in query) and query in candidate:
+        return 1
+    if len(query) >= 2 and candidate.startswith(query):
+        return 1
+    if typo and min(len(query), len(candidate)) >= 4 and _one_edit_apart(query, candidate):
+        return 3
+    return None
+
+
+def _match_tokens(query: tuple[str, ...], candidate: tuple[str, ...], *, typo: bool):
+    """Cover every query token without reusing candidate tokens.
+
+    Adjacent groups of up to three words can join on either side, allowing
+    Xiao-lin / Xiao lin / Xiaolin. Groups can match in any order. At most one
+    group may use a spelling edit; department/tags never use spelling edits.
+    Work is bounded for unusually long or repeated input.
     """
-    if not raw:
-        return ""
-    text = raw.lower()
-    # Replace punctuation with spaces
-    text = re.sub(r"[\.,;:_'`\-]+", " ", text)
-    # Remove parentheses/brackets content often used for titles
-    text = re.sub(r"[()\[\]{}]", " ", text)
-    # Split into tokens and drop title-like tokens
-    tokens = [t for t in text.split() if t and t not in _TITLE_PREFIXES]
-    # Collapse to single-spaced normalized form
-    return " ".join(tokens)
+    if not query or not candidate:
+        return None
+    spans = [
+        ("".join(candidate[start:start + size]), ((1 << size) - 1) << start)
+        for start in range(len(candidate))
+        for size in range(1, min(3, len(candidate) - start) + 1)
+    ]
+    # The common one-word case has no remaining words to assign.
+    if len(query) == 1:
+        matches = (
+            (cost, mask.bit_count()) for word, mask in spans
+            if (cost := _token_cost(query[0], word, typo=typo)) is not None
+        )
+        return min(matches, key=lambda pair: (pair[0], -pair[1]), default=None)
+
+    visited = 0
+
+    @lru_cache(maxsize=_MAX_MATCH_STATES)
+    def visit(position, used, edited):
+        nonlocal visited
+        visited += 1
+        if position == len(query):
+            return 0, used.bit_count()
+        best = None
+        for size in range(1, min(3, len(query) - position) + 1):
+            group = query[position:position + size]
+            word = "".join(group)
+            joined_initials = size > 1 and any(len(t) == 1 and t.isascii() and t.isalpha() for t in group)
+            for field_word, mask in spans:
+                if visited >= _MAX_MATCH_STATES:
+                    return best
+                if used & mask:
+                    continue
+                cost = _token_cost(word, field_word, typo=typo and not edited)
+                if cost is None:
+                    continue
+                if joined_initials and cost != 0:
+                    continue
+                rest = visit(position + size, used | mask, edited or cost == 3)
+                if rest is None:
+                    continue
+                result = cost + rest[0], rest[1]
+                if best is None or (result[0], -result[1]) < (best[0], -best[1]):
+                    best = result
+                if best == (0, len(candidate)):
+                    return best
+        return best
+
+    return visit(0, 0, False)
 
 
-def _reverse_two_token_name(normalized: str) -> str:
-    """If exactly two tokens, return "last first" variant; otherwise return input.
-    This helps matching "chen si" with "si chen".
-    """
-    tokens = normalized.split()
-    if len(tokens) == 2:
-        return f"{tokens[1]} {tokens[0]}"
-    return normalized
+def _name_score(query, name):
+    words = tuple(_normalize_name(name).split())
+    if query == words:
+        return 5000
+    match = _match_tokens(query, words, typo=True)
+    if match is None:
+        return None
+    cost, coverage = match
+    if cost == 0:
+        return 4000 if coverage == len(words) else 3500
+    return (3000 if coverage == len(words) else 2500) - cost
 
 
-def _sort_name_tokens(normalized: str) -> str:
-    """Return tokens sorted alphabetically to make comparison order-invariant.
-    Useful for matching names with the same set of tokens in different orders.
-    """
-    tokens = [t for t in normalized.split() if t]
-    if not tokens:
-        return ""
-    return " ".join(sorted(tokens))
+def _literal_score(query, text, base):
+    words = _text_tokens(text)
+    match = _match_tokens(query, words, typo=False)
+    if match is None:
+        return None
+    cost, coverage = match
+    return base + (20 if query == words else 10 if cost == 0 else 0)
+
+
+def _search_score(query, record, literal_score):
+    # Name scores always outrank departments, which always outrank tags.
+    score = _name_score(query, record["name"])
+    if score is not None:
+        return score
+    score = literal_score(query, record["department"], 1000)
+    if score is not None:
+        return score
+
+    tags = record["tags"]
+    if isinstance(tags, str):
+        tags = [tags]
+    if isinstance(tags, (list, tuple)):
+        scores = (literal_score(query, tag, 800) for tag in tags if isinstance(tag, str))
+        return max((value for value in scores if value is not None), default=None)
+    return None
 
 
 @dataclass
 class SplinkSearchResult:
-    """Structured result for Splink-backed teacher search."""
-
-    teachers: List[Teacher]
+    """Legacy response type; scores are search ranks, never probabilities."""
+    teachers: list[Teacher]
     total_fetched: int
     has_more: bool
 
 
-def _raw_splink_query(query: str, top_k: int) -> List[Tuple[Teacher, float]]:
-    """
-    Low-level Splink search that returns up to ``top_k`` (Teacher, score) pairs.
-
-    This encapsulates all interaction with Splink / DuckDB and the fallback
-    queryset logic. Callers should layer pagination logic on top of this.
-    """
-    cleaned_query = (query or "").strip()
-    if not cleaned_query:
+def _ranked_ids(query: str, *, ordering=None) -> list:
+    cleaned = (query or "").strip()
+    if not cleaned or len(cleaned) > _MAX_QUERY_CHARACTERS:
+        return []
+    tokens = tuple(_normalize_name(cleaned).split())
+    if not tokens or len(tokens) > _MAX_QUERY_TOKENS:
         return []
 
-    # Optional pre-fetch restriction; include all fields we need downstream
-    base_qs = Teacher.objects.all().only("id", "name", "department", "tags")
+    # Cache repeated departments and tags only for the duration of this request.
+    literal_score = lru_cache(maxsize=1024)(_literal_score)
+    ranked = []
+    for record in Teacher.objects.values("id", "name", "department", "tags"):
+        score = _search_score(tokens, record, literal_score)
+        if score is not None:
+            ranked.append((record["id"], score, record["name"]))
 
-    try:
-        # Lazy imports to keep dependency optional
-        import pandas as pd  # type: ignore
-        import splink.comparison_library as cl  # type: ignore
-        from splink import DuckDBLinker  # type: ignore
-
-        # Build left dataset from teachers
-        left_records = list(
-            base_qs.values("id", "name", "department", "tags")
-        )
-        if not left_records:
-            return []
-
-        left_df = pd.DataFrame(left_records)
-        left_df["source_dataset"] = "teachers"
-        # Precompute normalized and reversed-name variants
-        left_df["name_norm"] = left_df["name"].apply(_normalize_name)
-        left_df["name_rev"] = left_df["name_norm"].apply(_reverse_two_token_name)
-        left_df["last_initial"] = left_df["name_norm"].apply(
-            lambda s: (s.split()[-1][0] if s and s.split() else "")
-        )
-        left_df["name_sorted"] = left_df["name_norm"].apply(_sort_name_tokens)
-        # Normalize tags into a single comparable string
-        def _tags_to_norm(tags: object) -> str:
-            try:
-                if not tags:
-                    return ""
-                # Join list-like structures; fallback to str for anything else
-                if isinstance(tags, (list, tuple)):
-                    joined = " ".join(str(t) for t in tags if t)
-                else:
-                    joined = str(tags)
-                return _normalize_name(joined)
-            except Exception:
-                return ""
-        left_df["tags_str"] = left_df["tags"].apply(_tags_to_norm)
-
-        # Right dataset: a single-row "query table"
-        right_df = pd.DataFrame([
-            {
-                "id": "query:0",
-                "name": cleaned_query,
-                # Use the raw query for department and tags as well so that
-                # fuzzy comparisons can pick up department/tag tokens present
-                # in the free-text query.
-                "department": cleaned_query,
-                "tags": [cleaned_query],
-                "source_dataset": "query",
-            }
-        ])
-        # Same normalization for the query side
-        right_df["name_norm"] = right_df["name"].apply(_normalize_name)
-        right_df["name_rev"] = right_df["name_norm"].apply(_reverse_two_token_name)
-        right_df["last_initial"] = right_df["name_norm"].apply(
-            lambda s: (s.split()[-1][0] if s and s.split() else "")
-        )
-        right_df["name_sorted"] = right_df["name_norm"].apply(_sort_name_tokens)
-        right_df["tags_str"] = right_df["tags"].apply(lambda ts: _normalize_name(" ".join(str(t) for t in (ts or []) if t)))
-
-        # Splink settings: link-only between query and teachers
-        settings = {
-            "link_type": "link_only",
-            "unique_id_column_name": "id",
-            # Light blocking: by first char of normalized name and last-token initial
-            "blocking_rules_to_generate_predictions": [
-                "substr(l.name_norm, 1, 1) = substr(r.name_norm, 1, 1)",
-                "l.last_initial = r.last_initial",
-                # Enable candidates when department/tag lead characters align as well
-                "substr(l.department, 1, 1) = substr(r.department, 1, 1)",
-                "substr(l.tags_str, 1, 1) = substr(r.tags_str, 1, 1)",
-            ],
-            "comparisons": [
-                # Compare raw name as-is
-                cl.jaro_winkler_at_thresholds("name", [0.95, 0.9, 0.85, 0.8, 0.7]),
-                # Compare normalized name (no titles, punctuation)
-                cl.jaro_winkler_at_thresholds("name_norm", [0.98, 0.95, 0.9, 0.85, 0.8]),
-                # Compare reversed two-token variant to catch "chen si" vs "si chen"
-                cl.jaro_winkler_at_thresholds("name_rev", [0.98, 0.95, 0.9, 0.85, 0.8]),
-                # Compare token-sorted variant to catch multi-token reordering like
-                # "yang ping tat" vs "yang tat ping"
-                cl.exact_match("name_sorted", term_frequency_adjustments=True),
-                # Department: both exact and fuzzy
-                cl.exact_match("department", term_frequency_adjustments=True),
-                cl.jaro_winkler_at_thresholds("department", [0.98, 0.95, 0.9, 0.85]),
-                # Tags as a normalized free-text string
-                cl.jaro_winkler_at_thresholds("tags_str", [0.98, 0.95, 0.9, 0.85, 0.8]),
-            ],
-        }
-
-        linker = DuckDBLinker([left_df, right_df], settings)
-
-        # Run prediction and convert to pandas
-        predictions = linker.predict()
-        pred_df = predictions.as_pandas_dataframe(limit=None)
-
-        if pred_df is None or pred_df.empty:
-            return []
-
-        # Filter to edges that involve the query row on the right side
-        # Column names follow Splink convention: id_l, id_r, match_probability
-        pred_df = pred_df[(pred_df["id_r"] == "query:0")]
-        if pred_df.empty:
-            return []
-
-        # Sort by probability descending and take top_k
-        pred_df = pred_df.sort_values("match_probability", ascending=False).head(top_k)
-
-        id_to_prob = {
-            str(row["id_l"]): float(row["match_probability"]) for _, row in pred_df.iterrows()
-        }
-
-        if not id_to_prob:
-            return []
-
-        # Fetch Teacher objects and preserve order by probability
-        teachers = list(Teacher.objects.filter(id__in=id_to_prob.keys()))
-        teacher_map = {str(t.id): t for t in teachers}
-        ordered = [
-            (teacher_map[teacher_id], id_to_prob[teacher_id])
-            for teacher_id in sorted(id_to_prob.keys(), key=lambda k: id_to_prob[k], reverse=True)
-            if teacher_id in teacher_map
-        ]
-        return ordered
-
-    except Exception as exc:
-        # Fallback: token-based icontains filtering with normalized query.
-        # Consider name (AND over tokens), department (icontains over query),
-        # and tags (icontains over tokens/query). Return deterministic 0.0 scores.
-        logger.exception("Splink search failed; falling back to icontains. Error: %s", exc)
-        normalized = _normalize_name(cleaned_query)
-        tokens = [t for t in normalized.split() if t]
-        # Build name condition: all tokens must appear in name
-        name_q = models.Q()
-        for tok in tokens:
-            name_q &= models.Q(name__icontains=tok)
-
-        # Department condition: loose contains of the whole query
-        dept_q = models.Q()
-        if cleaned_query:
-            dept_q |= models.Q(department__icontains=cleaned_query)
-
-        # Tags condition: allow any token or the whole query to match tags
-        tags_q = models.Q()
-        for tok in tokens:
-            tags_q |= models.Q(tags__icontains=tok)
-        if cleaned_query:
-            tags_q |= models.Q(tags__icontains=cleaned_query)
-
-        q_obj = name_q | dept_q | tags_q
-        fallback_qs = (
-            base_qs.filter(q_obj)
-            .order_by("name")[:top_k]
-        )
-        return [(t, 0.0) for t in fallback_qs]
+    if not ordering:
+        ranked.sort(key=lambda row: (-row[1], _normalize_name(row[2]), row[0]))
+    return ranked
 
 
-def search_teachers_with_splink(
-    query: str,
-    page: int = 1,
-    page_size: int = 20,
-) -> SplinkSearchResult:
-    """
-    High-level Splink search that understands pagination.
+def _raw_splink_query(query: str, top_k: int, *, ordering=None) -> list[tuple[Teacher, float]]:
+    """Compatibility for offline callers requiring both teachers and ranks."""
+    ranked = _ranked_ids(query, ordering=ordering)
+    return _page(ranked, 0, top_k, ordering)
 
-    View layer passes in ``page`` and ``page_size``; this function hides
-    the underlying ``top_k`` and slicing math, returning a structured
-    result that can be fed directly into response builders.
-    """
-    # Defensive guards; views already sanitize but keep this robust for reuse.
+
+def _page(ranked, start, end, ordering):
+    if start >= len(ranked) or end <= start:
+        return []
+    if ordering:
+        scores = {pk: score for pk, score, _ in ranked}
+        matches = Teacher.objects.filter(pk__in=scores).order_by(*ordering, "id")[start:min(end, len(ranked))]
+        return [(teacher, float(scores[teacher.pk])) for teacher in matches]
+
+    selected = ranked[start:end]
+    teachers = Teacher.objects.in_bulk([pk for pk, _, _ in selected])
+    return [(teachers[pk], float(score)) for pk, score, _ in selected if pk in teachers]
+
+
+def search_teachers_with_splink(query: str, page: int = 1, page_size: int = 20, *, ordering=None) -> SplinkSearchResult:
+    """Retain pagination and its conservative top-k count contract."""
     page = max(page, 1)
     page_size = max(page_size, 1)
-
-    top_k = page * page_size + 1
-    pairs = _raw_splink_query(query, top_k=top_k)
-    total_fetched = len(pairs)
-
-    has_more = total_fetched > (top_k - 1)
-
+    ranked = _ranked_ids(query, ordering=ordering)
     start = (page - 1) * page_size
     end = start + page_size
-
-    if start >= total_fetched:
-        current_page_pairs: List[Tuple[Teacher, float]] = []
-    else:
-        current_page_pairs = pairs[start:min(end, total_fetched)]
-
-    page_teachers = [t for (t, _score) in current_page_pairs]
-
     return SplinkSearchResult(
-        teachers=page_teachers,
-        total_fetched=total_fetched,
-        has_more=has_more,
+        teachers=[teacher for teacher, _ in _page(ranked, start, end, ordering)],
+        total_fetched=min(len(ranked), end + 1),
+        has_more=len(ranked) > end,
     )
-

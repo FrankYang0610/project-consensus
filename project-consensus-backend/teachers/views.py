@@ -3,9 +3,11 @@ from __future__ import annotations
 from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from rest_framework.throttling import UserRateThrottle
 from rest_framework.filters import SearchFilter, OrderingFilter
+from core.ordering import StableOrderingFilter
 
-from django.db.models import Q
+from django.db.models import Prefetch, Q
 
 from .models import Teacher
 from .pagination import TeacherPagination
@@ -13,6 +15,10 @@ from .serializers import TeacherSerializer, TeacherCourseRefSerializer
 from .services.teachers_splink_search import search_teachers_with_splink
 from .services.teachers_build_search_response import build_teachers_splink_response
 from .services import get_teacher_stats
+
+
+class DirectorySearchThrottle(UserRateThrottle):
+    scope = "directory_search"
 
 
 class TeacherViewSet(viewsets.ReadOnlyModelViewSet):
@@ -30,7 +36,7 @@ class TeacherViewSet(viewsets.ReadOnlyModelViewSet):
     permission_classes = [permissions.AllowAny]
     pagination_class = TeacherPagination
 
-    filter_backends = [SearchFilter, OrderingFilter]
+    filter_backends = [SearchFilter, StableOrderingFilter]
     search_fields = ["name", "department"]
     ordering_fields = ["name", "department", "updated_at", "rating_overall", "rating_reviews_count"]
 
@@ -42,17 +48,19 @@ class TeacherViewSet(viewsets.ReadOnlyModelViewSet):
             qs = qs.filter(Q(name__icontains=q) | Q(department__icontains=q))
         return qs
 
-    @action(detail=False, methods=["get"], url_path="search-splink")
+    @action(detail=False, methods=["get"], url_path="search-splink", throttle_classes=[DirectorySearchThrottle])
     def search_splink(self, request):
         """
-        Approximate search powered by Splink (DuckDB).
+        Directory search using bounded name-token and literal keyword rules.
+        The search-splink URL is retained for existing clients.
 
         Query params:
         - q: search text (required)
         - page: page number (optional; defaults to 1)
         - page_size: page size (optional; defaults to TeacherPagination.page_size)
+        - ordering: supported directory fields; omitted uses relevance
 
-        Falls back to simple icontains search if Splink is unavailable.
+        Results are search candidates, not teacher identity resolutions.
         """
         q = request.query_params.get("q", "").strip()
         if not q:
@@ -73,7 +81,8 @@ class TeacherViewSet(viewsets.ReadOnlyModelViewSet):
         if not page_size:
             page_size = paginator.page_size
 
-        search_result = search_teachers_with_splink(q, page=page, page_size=page_size)
+        ordering = OrderingFilter().get_ordering(request, Teacher.objects.all(), self)
+        search_result = search_teachers_with_splink(q, page=page, page_size=page_size, ordering=ordering)
 
         response_data = build_teachers_splink_response(
             request=request,
@@ -83,6 +92,7 @@ class TeacherViewSet(viewsets.ReadOnlyModelViewSet):
             page_size=page_size,
             has_more=search_result.has_more,
             total_fetched=search_result.total_fetched,
+            ordering=ordering,
         )
 
         return Response(response_data)
@@ -97,8 +107,8 @@ class TeacherViewSet(viewsets.ReadOnlyModelViewSet):
         and co-teachers (other teachers of the same course).
         """
         teacher = self.get_object()  # automatically handle pk lookup and 404
-        # Use reverse relation to avoid importing Course model
-        qs = teacher.courses.prefetch_related("teachers").only(
+        co_teachers = Prefetch("teachers", queryset=Teacher.objects.only("id", "name").order_by("pk"))
+        qs = teacher.courses.order_by("subject_code", "pk").prefetch_related(co_teachers).only(
             "course_id",
             "subject_code",
             "title",

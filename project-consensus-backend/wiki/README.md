@@ -47,39 +47,16 @@ The Wiki application provides a Markdown-based knowledge base/documentation syst
 - `PUT /api/wiki/categories/:slug/` - 更新分类
 - `DELETE /api/wiki/categories/:slug/` - 删除分类
 
-## 权限控制 / Permissions
+同一 slug 可以有多种语言。读详情时，`?language=en` 指定英文版，未指定时优先使用站点默认语言。更新、删除、发布和撤回时，使用目标原语言的 URL，如 `PATCH /api/wiki/pages/guide/?language=en`。未指定语言且命中多个对象时，服务返回 HTTP 400。
 
-使用自定义权限类 `IsAdminOrReadOnly`：
+## 权限控制
 
-- 读操作（GET, HEAD, OPTIONS）：所有用户
-- 写操作（POST, PUT, DELETE）：仅管理员（is_staff=True）
+- 已发布页面和分类公开可读。草稿仅对有 `wiki.view_wikipage` 或 `wiki.change_wikipage` 权限的员工可见。
+- 写入还需 Django 对应模型的 `add`、`change` 或 `delete` 权限。发布和撤回需要 `wiki.change_wikipage`。参见 [WikiPermissions](permissions.py)。
+- 使用会话登录的写请求遵循 [CSRF 流程](../../documentations/CSRF.md)。
 
-## 使用说明 / Usage
+## 使用说明
 
-### 创建 Wiki 页面
+在 Django Admin 的 `/admin/wiki/wikipage/add/` 或通过 REST API 创建页面。正文使用 Markdown，支持标题、列表、代码块、引用、表格、链接和图片。前端按 Markdown 渲染，不执行 MDX 表达式或组件。
 
-管理员可以通过以下方式创建 Wiki 页面：
-
-1. **Django Admin**: `/admin/wiki/wikipage/add/`
-2. **REST API**: `POST /api/wiki/pages/`
-3. **前端管理界面**: `/wiki/admin/new`
-
-### Markdown 格式
-
-Wiki 内容使用 Markdown 格式编写，支持：
-
-- 标题、段落、列表
-- 代码块、引用
-- 表格、链接、图片
-- GitHub Flavored Markdown 扩展
-
-## 安装和配置 / Installation
-
-已在 `config/settings.py` 的 `INSTALLED_APPS` 中配置。
-
-运行迁移以创建数据库表：
-
-```bash
-python manage.py makemigrations wiki
-python manage.py migrate wiki
-```
+项目已包含迁移。发布时先核对 `python manage.py migrate --plan`，按项目部署指南统一执行待应用迁移。

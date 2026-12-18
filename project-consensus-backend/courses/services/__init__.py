@@ -17,9 +17,6 @@ from .course_image_cleanup import (
 from .course_review_create import (
     create_course_review,
 )
-from .course_review_read import (
-    prepare_course_review_for_serialization,
-)
 from .course_review_update import (
     mark_review_edited_if_fields_changed,
     update_course_review,
@@ -32,7 +29,6 @@ from .course_review_reply_create import (
 )
 from .course_review_reply_read import (
     find_review_for_reply_id,
-    prepare_course_review_reply_for_serialization,
 )
 from .course_review_reply_delete import (
     delete_course_review_reply,
@@ -51,13 +47,11 @@ from .course_review_stats import get_course_review_stats
 __all__ = [
     # Course Review CRUD
     "create_course_review",
-    "prepare_course_review_for_serialization",
     "update_course_review",
     "delete_course_review",
     
     # Course Review Reply CRUD
     "create_course_review_reply",
-    "prepare_course_review_reply_for_serialization",
     "find_review_for_reply_id",
     "delete_course_review_reply",
     

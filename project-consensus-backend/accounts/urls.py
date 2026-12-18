@@ -24,5 +24,5 @@ urlpatterns = [
     path("password-reset/request/", views.request_password_reset, name="password_reset_request"),
     path("password-reset/confirm/", views.confirm_password_reset, name="password_reset_confirm"),
     # Public user base profile endpoint (posts/comments/reviews live in forum/courses)
-    path("users/<str:user_id>/", views.public_user, name="public_user"),
+    path("users/<int:user_id>/", views.public_user, name="public_user"),
 ]

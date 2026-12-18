@@ -61,10 +61,10 @@ class BaseUserContentListView(ListAPIView):
 
         # Mode 2: /users/<user_id>/* – public profile content (always public view)
         try:
-            target_user = User.objects.get(pk=user_id)
+            target_user = User.objects.select_related("profile").get(pk=user_id)
         except User.DoesNotExist:
             # Preserve existing error message used across accounts APIs.
-            raise NotFound(detail="User not found")
+            raise NotFound(detail="User not found") from None
 
         is_self = request_user.is_authenticated and request_user.pk == target_user.pk
 

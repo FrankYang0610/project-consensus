@@ -1,71 +1,43 @@
-"""
-Serializers for core app.
-"""
-from rest_framework import serializers
+from pathlib import Path
+
 from django.conf import settings
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.validators import FileExtensionValidator
 from PIL import Image
+from rest_framework import serializers
+
+from .image_metadata import strip_photo_metadata
+
+FORMATS = {"jpg": "JPEG", "jpeg": "JPEG", "png": "PNG", "gif": "GIF", "webp": "WEBP"}
 
 
 class ImageUploadSerializer(serializers.Serializer):
-    """
-    Serializer for image upload with validation.
-    
-    Uses DRF's built-in ImageField with custom validators:
-    - File size limits (max and min)
-    - Extension whitelist
-    - Image dimension limits (decompression bomb protection)
-    """
-    image = serializers.ImageField(
-        required=True,
-        help_text="Image file to upload (JPEG/PNG/GIF/WebP)",
-        # DRF's ImageField already validates it's a valid image via Pillow
-        validators=[
-            FileExtensionValidator(
-                allowed_extensions=settings.ALLOWED_IMAGE_EXTENSIONS
-            )
-        ]
+    image = serializers.FileField(
+        validators=[FileExtensionValidator(allowed_extensions=settings.ALLOWED_IMAGE_EXTENSIONS)]
     )
-    folder = serializers.ChoiceField(
-        choices=sorted(settings.ALLOWED_UPLOAD_FOLDERS),
-        required=True,
-        help_text="Required. Target folder in storage (images, avatars)"
-    )
-    
+    folder = serializers.ChoiceField(choices=sorted(settings.ALLOWED_UPLOAD_FOLDERS))
+
     def validate_image(self, value):
-        """
-        Custom validation for image file.
-        
-        Checks:
-        - File size (min and max)
-        - Image dimensions (prevent decompression bombs)
-        """
-        # Min size check
-        if value.size < 100:
-            raise serializers.ValidationError(
-                "File too small. Minimum size: 100 bytes"
-            )
-        
-        # Max size check
-        max_size = getattr(settings, 'MAX_IMAGE_SIZE', 5 * 1024 * 1024)
-        if value.size > max_size:
-            max_mb = max_size / (1024 * 1024)
-            raise serializers.ValidationError(
-                f"File too large. Maximum size: {max_mb:.1f}MB"
-            )
-        
-        # Dimension check (decompression bomb protection)
+        if not 100 <= value.size <= settings.MAX_IMAGE_SIZE:
+            raise serializers.ValidationError(f"Image size must be between 100 and {settings.MAX_IMAGE_SIZE} bytes.")
+
+        expected = FORMATS.get(Path(value.name).suffix[1:].lower())
+        if not expected:
+            raise serializers.ValidationError("Unsupported image format.")
         try:
-            img = Image.open(value)
-            max_pixels = getattr(settings, 'MAX_IMAGE_PIXELS', 50_000_000)
-            if img.width * img.height > max_pixels:
-                raise serializers.ValidationError(
-                    f"Image resolution too high. Maximum: {max_pixels:,} pixels"
-                )
-            value.seek(0)  # Reset file pointer for later use
-        except serializers.ValidationError:
-            raise
-        except Exception as e:
-            raise serializers.ValidationError(f"Invalid image: {str(e)}")
-        
-        return value
+            with Image.open(value, formats=[expected]) as image:
+                if image.width * image.height > settings.MAX_IMAGE_PIXELS:
+                    raise serializers.ValidationError("Image resolution exceeds the allowed pixel count.")
+                if expected == "PNG":
+                    image.verify()  # Check every chunk's CRC.
+                else:
+                    # JPEG verify() doesn't read the compressed data. Decode a
+                    # reduced preview when the decoder supports it.
+                    image.draft("RGB", (1024, 1024))
+                    image.load()
+            value.seek(0)
+            data = strip_photo_metadata(value.read(), expected)
+        except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as exc:
+            raise serializers.ValidationError("Invalid image or mismatched extension.") from exc
+
+        return SimpleUploadedFile(value.name, data, content_type=Image.MIME[expected])

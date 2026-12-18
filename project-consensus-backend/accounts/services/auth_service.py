@@ -1,256 +1,116 @@
-from __future__ import annotations
-
-import hashlib
+"""Email verification and transactional registration."""
 import hmac
-import logging
 import secrets
 from dataclasses import dataclass
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.db import IntegrityError, transaction
 from django.core.cache import cache
+from django.db import IntegrityError, connection, transaction
+from django.db.models import Q
+from django.utils.crypto import salted_hmac
 from django.utils.translation import get_language_from_request
 
 from accounts.models import Profile
-from accounts.services.email_service import EmailService
-from accounts.tasks import send_verification_email_async
+from accounts.tasks import deliver_mail, send_verification_email_async
 
-
-logger = logging.getLogger(__name__)
 User = get_user_model()
 
 
-@dataclass
+@dataclass(frozen=True)
 class VerificationCodeResult:
-    """Result payload for sending a verification code."""
-
     email: str
     resend_after_seconds: int
 
 
 class VerificationThrottleError(Exception):
-    """Raised when a verification code is requested too frequently for an email."""
+    pass
 
 
 class RegistrationError(Exception):
-    """
-    Domain error for registration failures.
-
-    reason:
-        - "too_many_attempts"
-        - "invalid_or_expired"
-        - "email_already_registered"
-    """
-
     def __init__(self, reason: str):
         self.reason = reason
         super().__init__(reason)
 
 
+def email_key(email: str) -> str:
+    return salted_hmac("accounts.email", email, algorithm="sha256").hexdigest()
+
+
+def _digest(key: str, code: str) -> str:
+    return salted_hmac(f"accounts.verification.{key}", code, algorithm="sha256").hexdigest()
+
+
+def _lock_address(key: str):
+    # auth_user.email is not unique. Serialize registration and code reissue
+    # even when there is no user row to lock yet.
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", ["signup:" + key])
+
+
+def _address_taken(email: str) -> bool:
+    return User.objects.filter(Q(email__iexact=email) | Q(username__iexact=email)).exists()
+
+
 class AuthService:
-    """
-    Service layer for authentication-related flows.
-
-    Responsibilities:
-    - Email verification code generation and delivery
-    - Registration with verification code
-    """
-
-    def __init__(self) -> None:
-        self.email_service = EmailService()
-
     def send_verification_code(self, request, email: str) -> VerificationCodeResult:
-        """
-        Generate and cache a verification code for the given email, then send it.
-
-        Behavior:
-        - Throttles per-email using a cache key to mitigate abuse.
-        - If the email is already registered, does not send an email but returns success.
-        - Stores a SHA256 hash of the code in cache (not the raw code).
-        """
         email = email.lower()
+        key = email_key(email)
+        interval = settings.AUTH_VERIFICATION_REQUEST_INTERVAL_SECONDS
+        if not cache.add(f"accounts:verify:throttle:{key}", True, timeout=interval):
+            raise VerificationThrottleError
 
-        # Per-email throttle window
-        request_interval = getattr(settings, "AUTH_VERIFICATION_REQUEST_INTERVAL_SECONDS", 90)
-        throttle_key = f"accounts:verify:throttle:{email}"
-        if cache.get(throttle_key):
-            raise VerificationThrottleError("too_many_requests")
+        result = VerificationCodeResult(email=email, resend_after_seconds=interval)
+        with transaction.atomic():
+            _lock_address(key)
+            if _address_taken(email):
+                return result
+            code = f"{secrets.randbelow(10**6):06d}"
+            ttl = settings.AUTH_VERIFICATION_CODE_TTL_SECONDS
+            cache.set(f"accounts:verify:code:{key}", _digest(key, code), timeout=ttl)
+        deliver_mail(
+            send_verification_email_async, email=email, code=code,
+            language=get_language_from_request(request), ttl_minutes=ttl // 60,
+        )
+        return result
 
-        # If the email already belongs to an existing account, avoid user enumeration:
-        # - Set throttle
-        # - Log the event
-        # - Return success without sending an email
-        if User.objects.filter(email=email).exists():
-            cache.set(throttle_key, True, timeout=request_interval)
-            logger.info(
-                "Verification code requested for existing account; suppressed sending",
-                extra={"email": email},
-            )
-            return VerificationCodeResult(email=email, resend_after_seconds=request_interval)
+    @staticmethod
+    def _verify(email: str, code: str | None) -> None:
+        if not code:
+            raise RegistrationError("verification_code_required")
+        key = email_key(email)
+        code_key = f"accounts:verify:code:{key}"
+        expected = cache.get(code_key)
+        if not expected:
+            raise RegistrationError("invalid_or_expired")
 
-        # Generate a 6‑digit numeric code
-        code = f"{secrets.randbelow(10**6):06d}"
-        ttl_seconds = getattr(settings, "AUTH_VERIFICATION_CODE_TTL_SECONDS", 60 * 15)
-
-        # Store only a hash of the code in cache for security
-        code_key = f"accounts:verify:code:{email}"
-        cache.set(code_key, hashlib.sha256(code.encode("utf-8")).hexdigest(), timeout=ttl_seconds)
-
-        # Set email-specific throttle window
-        cache.set(throttle_key, True, timeout=request_interval)
-
-        # Reset attempt counter when issuing a new code
-        attempt_key = f"accounts:verify:attempts:{email}"
-        cache.delete(attempt_key)
-
-        # Send verification code via email (async via Celery when enabled)
-        if getattr(settings, "EMAIL_ENABLED", False):
-            language = get_language_from_request(request)
-            use_async = getattr(settings, "EMAIL_USE_CELERY", False)
-
-            if use_async:
-                try:
-                    send_verification_email_async.delay(
-                        email=email,
-                        code=code,
-                        language=language,
-                        ttl_minutes=ttl_seconds // 60,
-                    )
-                    logger.info(
-                        "Verification email task queued successfully",
-                        extra={"email": email, "async": True},
-                    )
-                except Exception as e:
-                    # Fallback to synchronous send if Celery is unavailable
-                    logger.error(
-                        "Failed to queue verification email task",
-                        exc_info=True,
-                        extra={"email": email, "error_type": type(e).__name__},
-                    )
-                    self._send_verification_code_sync(
-                        email=email,
-                        code=code,
-                        language=language,
-                        ttl_minutes=ttl_seconds // 60,
-                        fallback=True,
-                    )
-            else:
-                # Synchronous send (development or when Celery is disabled)
-                self._send_verification_code_sync(
-                    email=email,
-                    code=code,
-                    language=language,
-                    ttl_minutes=ttl_seconds // 60,
-                    fallback=False,
-                )
-        else:
-            # Development mode: log the code instead of sending email
-            logger.warning(
-                "[DEV MODE] Email disabled. Verification code for %s: %s",
-                email,
-                code,
-            )
-
-        return VerificationCodeResult(email=email, resend_after_seconds=request_interval)
-
-    def _send_verification_code_sync(
-        self,
-        *,
-        email: str,
-        code: str,
-        language: str,
-        ttl_minutes: int,
-        fallback: bool,
-    ) -> None:
-        """
-        Helper for synchronous verification email sending.
-
-        `fallback=True` indicates this is called as a backup when Celery fails.
-        """
-        try:
-            self.email_service.send_verification_code(
-                email=email,
-                code=code,
-                language=language,
-                ttl_minutes=ttl_minutes,
-            )
-            logger.info(
-                "Verification email sent successfully",
-                extra={"email": email, "async": False, "fallback": fallback},
-            )
-        except Exception as e:
-            logger.error(
-                "Failed to send verification email",
-                exc_info=True,
-                extra={"email": email, "error_type": type(e).__name__, "fallback": fallback},
-            )
+        # A reissued code has its own attempt budget. Redis increments atomically.
+        attempts = f"accounts:verify:attempts:{expected}"
+        cache.add(attempts, 0, timeout=settings.AUTH_VERIFICATION_CODE_TTL_SECONDS)
+        if cache.incr(attempts) > settings.AUTH_VERIFICATION_MAX_ATTEMPTS:
+            raise RegistrationError("too_many_attempts")
+        if not hmac.compare_digest(expected, _digest(key, code)):
+            raise RegistrationError("invalid_or_expired")
+        if _address_taken(email):
+            raise RegistrationError("email_already_registered")
 
     @transaction.atomic
-    def register_user(self, *, username: str, nickname: str, email: str | None, verification_code: str | None, password: str) -> User:
-        """
-        Create a new user + profile with username-based registration.
-
-        Args:
-            username: Unique username for login (uniqueness check is done in the serializer)
-            nickname: Display name (uniqueness check is done in the serializer)
-            email: Optional email address (requires code if provided)
-            verification_code: Verification code (required if email is provided)
-            password: User password
-
-        Raises:
-            RegistrationError: when username is already taken or verification fails.
-        
-        Note:
-            Email uniqueness [must] be checked [here] in the service layer after successful
-            verification, and should not be done in the serializer. This ensures the
-            uniqueness check is tied to a verified email, which is important for security.
-        """
-
-        # Handle optional email: use None (not empty string) when no email provided
-        email_value: str | None = (email.lower().strip() if email else "") or None
-        
-        # If email is provided, verify the code
-        if email_value:
-            if not verification_code:
-                raise RegistrationError("verification_code_required")
-            
-            # Verify the code
-            max_attempts = getattr(settings, "AUTH_VERIFICATION_MAX_ATTEMPTS", 5)
-            attempt_key = f"accounts:verify:attempts:{email_value}"
-            attempts = cache.get(attempt_key, 0)
-            if attempts >= max_attempts:
-                raise RegistrationError("too_many_attempts")
-
-            code_key = f"accounts:verify:code:{email_value}"
-            expected_digest = cache.get(code_key)
-            provided_digest = hashlib.sha256(verification_code.encode("utf-8")).hexdigest()
-
-            if not expected_digest or not hmac.compare_digest(str(expected_digest), str(provided_digest)):
-                ttl_seconds = getattr(settings, "AUTH_VERIFICATION_CODE_TTL_SECONDS", 60 * 15)
-                cache.set(attempt_key, attempts + 1, timeout=ttl_seconds)
-                raise RegistrationError("invalid_or_expired")
-            
-            # Check email is not already registered
-            if User.objects.filter(email=email_value).exists():
-                raise RegistrationError("email_already_registered")
-            
-            # Invalidate code and attempt counter to prevent reuse
-            cache.delete(code_key)
-            cache.delete(attempt_key)
-
+    def register_user(self, *, username: str, nickname: str, email: str | None,
+                      verification_code: str | None, password: str) -> User:
+        email = (email or "").strip().lower()
+        if email:
+            _lock_address(email_key(email))
+            self._verify(email, verification_code)
         try:
-            user = User.objects.create_user(username=username, email=email_value, password=password)
+            with transaction.atomic():
+                user = User.objects.create_user(username=username, email=email, password=password)
+                Profile.objects.create(user=user, nickname=nickname)
         except IntegrityError:
-            # IntegrityError is raised when the username is already taken
-            # Because there is a time gap between the uniqueness check in the serializer and the database check
-            raise RegistrationError("username_already_taken")
-
-        Profile.objects.create(
-            user=user,
-            nickname=nickname,
-            pronouns="",
-        )
-
+            if User.objects.filter(username=username).exists():
+                raise RegistrationError("username_already_taken") from None
+            if Profile.objects.filter(nickname=nickname).exists():
+                raise RegistrationError("nickname_already_taken") from None
+            raise
+        if email:
+            cache.delete(f"accounts:verify:code:{email_key(email)}")
         return user
-

@@ -1,3 +1,1 @@
-from django.contrib import admin
-
-# Register your models here.
+"""Catalog audit records have no editable admin interface."""

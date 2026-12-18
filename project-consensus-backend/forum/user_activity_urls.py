@@ -9,6 +9,6 @@ urlpatterns = [
     path("my-comments/", views.UserCommentsListView.as_view(), name="my_comments"),
 
     # Public user forum activity
-    path("users/<str:user_id>/posts/", views.UserPostsListView.as_view(), name="public_user_posts"),
-    path("users/<str:user_id>/comments/", views.UserCommentsListView.as_view(), name="public_user_comments"),
+    path("users/<int:user_id>/posts/", views.UserPostsListView.as_view(), name="public_user_posts"),
+    path("users/<int:user_id>/comments/", views.UserCommentsListView.as_view(), name="public_user_comments"),
 ]

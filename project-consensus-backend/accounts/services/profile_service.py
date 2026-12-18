@@ -1,19 +1,21 @@
 from __future__ import annotations
 
-import logging
+from functools import partial
 from typing import Any, Mapping
 
 from django.contrib.auth import get_user_model
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from accounts.models import Profile
+from accounts.services.user_stats_service import legacy_display_name
+from accounts import error_codes
+from rest_framework import serializers
 from accounts.serializers import ProfileSerializer
 from core.utils import delete_storage_object_by_url
 
 
 User = get_user_model()
-logger = logging.getLogger(__name__)
 
 
 class NicknameRateLimitError(Exception):
@@ -43,51 +45,31 @@ class ProfileService:
             return None
 
         with transaction.atomic():
-            profile, _ = Profile.objects.get_or_create(user=user)
-
-            # Nickname cooldown rule
-            new_nickname = data.get("nickname")
-            is_nickname_changed = (
-                new_nickname is not None
-                and new_nickname != profile.nickname
+            profile, _ = Profile.objects.select_for_update().get_or_create(
+                user=user, defaults={"nickname": legacy_display_name},
             )
-
-            if is_nickname_changed:
-                days_remaining = profile.days_until_nickname_update_allowed()
-                if days_remaining is not None and days_remaining > 0:
-                    raise NicknameRateLimitError(days_remaining=days_remaining)
-
-            old_avatar_url = profile.avatar_url or ""
-
-            serializer = ProfileSerializer(
-                profile,
-                data=data,
-                partial=True,
-                context={"request": request},
-            )
+            serializer = ProfileSerializer(profile, data=data, partial=True, context={"request": request})
             serializer.is_valid(raise_exception=True)
-            serializer.save()
+            changes = serializer.validated_data
 
-            # Update last_nickname_updated_at if nickname actually changed
-            if is_nickname_changed:
-                profile.last_nickname_updated_at = timezone.now()
-                profile.save(update_fields=["last_nickname_updated_at"])
+            if changes.get("nickname", profile.nickname) != profile.nickname:
+                remaining = profile.days_until_nickname_update_allowed()
+                if remaining and remaining > 0:
+                    raise NicknameRateLimitError(days_remaining=remaining)
+                changes["last_nickname_updated_at"] = timezone.now()
 
-            new_avatar_url = profile.avatar_url or ""
+            old_avatar = profile.avatar_url
+            for field, value in changes.items():
+                setattr(profile, field, value)
+            try:
+                with transaction.atomic():
+                    profile.save(update_fields=changes.keys())
+            except IntegrityError as error:
+                if "nickname" in changes and Profile.objects.filter(nickname=profile.nickname).exclude(pk=profile.pk).exists():
+                    raise serializers.ValidationError({"nickname": [error_codes.NICKNAME_ALREADY_TAKEN]}) from error
+                raise
 
-        # Handle avatar cleanup best-effort (never fail the request because of it)
-        try:
-            if old_avatar_url and old_avatar_url != new_avatar_url:
-                delete_storage_object_by_url(
-                    old_avatar_url,
-                    owner_user_id=user.pk,
-                )
-        except Exception as exc:  # pragma: no cover - defensive logging
-            logger.warning(
-                "Failed to delete old avatar for user %s: %s",
-                user.pk,
-                exc,
-                exc_info=True,
-            )
+            if old_avatar and old_avatar != profile.avatar_url:
+                transaction.on_commit(partial(delete_storage_object_by_url, old_avatar, owner_user_id=user.pk))
 
         return User.objects.select_related("profile").get(pk=user.pk)

@@ -1,272 +1,134 @@
-from __future__ import annotations
-
-import logging
+"""Forum API fields and authenticated writes."""
+from html import unescape
 
 from django.db import transaction
+from django.shortcuts import get_object_or_404
+from django.utils.html import strip_tags
 from rest_framework import serializers
-from typing import override
 
-from accounts.services import (
-    increment_forum_posts_count,
-    increment_forum_post_comments_count,
-)
-
+from accounts.presentation import public_author
+from accounts.services import increment_forum_post_comments_count, increment_forum_posts_count
+from accounts.services.privacy_service import visible_comments, visible_posts
 from .models import ForumPost, ForumPostComment
-from .utils import generate_anonymous_id
-from forum.security.html import sanitize_forum_html
-from forum.presentation.author import build_forum_author_payload
+from .security.html import sanitize_forum_html
 from .services.forum_miscellaneous import cleanup_removed_images_for_post, mark_post_edited_if_fields_changed
 from .services.forum_notification import emit_notifications_for_new_comment
+from .utils import generate_anonymous_id
 
 
-logger = logging.getLogger(__name__)
-
-
-def _generate_anonymous_id() -> str:
-    """Backwards-compatible wrapper for generating anonymous ids."""
-    return generate_anonymous_id()
-
-
-class ForumPostSerializer(serializers.ModelSerializer):
-    """Serializer for forum posts.
-
-    Extra fields:
-    - author: nested Author payload
-    - likes: integer from likes_count
-    - comments: computed comment count
-    - isLiked: session-related; fixed False here (can be wired to Like model)
-    
-    Security note: HTML content is sanitized on both write (create/update) and read (to_representation)
-    to provide defense-in-depth against XSS attacks.
-    """
-
+class ForumContentSerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(read_only=True)
     author = serializers.SerializerMethodField()
     likesCount = serializers.IntegerField(source="likes_count", read_only=True)
-    commentsCount = serializers.SerializerMethodField()
     isLiked = serializers.SerializerMethodField()
     createdAt = serializers.DateTimeField(source="created_at", read_only=True)
-    updatedAt = serializers.DateTimeField(source="updated_at", read_only=True)
     isAnonymous = serializers.BooleanField(source="is_anonymous", required=False)
+
+    def validate_content(self, value):
+        html = sanitize_forum_html(value)
+        if "<img " not in html and not unescape(strip_tags(html)).strip():
+            raise serializers.ValidationError("Enter text or an image.")
+        return html
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # Older posts and admin edits may predate the current HTML policy.
+        data["content"] = sanitize_forum_html(data["content"])
+        return data
+
+    def get_author(self, obj):
+        if obj.is_anonymous and self.context["request"].user.pk != obj.author_id:
+            return {"id": generate_anonymous_id(), "name": "Anonymous", "avatar": None}
+        return public_author(obj.author)
+
+    def get_isLiked(self, obj) -> bool:
+        if hasattr(obj, "is_liked"):
+            return obj.is_liked
+        user = self.context["request"].user
+        return user.is_authenticated and obj.likes.filter(user=user).exists()
+
+
+class ForumPostSerializer(ForumContentSerializer):
+    commentsCount = serializers.SerializerMethodField()
+    updatedAt = serializers.DateTimeField(source="updated_at", read_only=True)
     isEdited = serializers.BooleanField(source="is_edited", read_only=True)
+    tags = serializers.ListField(child=serializers.CharField(max_length=20), max_length=10, required=False)
 
     class Meta:
         model = ForumPost
         fields = [
             "id", "title", "content", "author", "createdAt", "updatedAt",
-            "tags", "likesCount", "commentsCount", "isLiked",
-            "isAnonymous", "isEdited",
+            "tags", "likesCount", "commentsCount", "isLiked", "isAnonymous", "isEdited",
         ]
-    
-    @override
-    def to_representation(self, instance):
-        """Override to_representation to sanitize HTML content on output.
-        
-        This provides defense-in-depth: even if unsanitized content exists in the database
-        (e.g., from data migration or manual database edits), it will be sanitized when read.
-        """
-        data = super().to_representation(instance)
-        # Sanitize content field on output for security
-        if 'content' in data and data['content']:
-            data['content'] = sanitize_forum_html(data['content'])
-        return data
-
-    @override
-    def create(self, validated_data):  # type: ignore[override]
-        # Never trust author from payload/save(kwargs)
-        validated_data.pop("author", None)
-
-        request = self.context.get("request")
-        user = request.user if request is not None else None
-        if not user or not user.is_authenticated:
-            raise serializers.ValidationError({"detail": "Authentication required"})
-
-        with transaction.atomic():
-            post = ForumPost.objects.create(author=user, **validated_data)
-            transaction.on_commit(lambda: increment_forum_posts_count(user_id=user.pk))
-        return post
-
-    def get_author(self, obj: ForumPost) -> dict:
-        if obj.is_anonymous:
-            # Check if current user is the author of this anonymous post
-            request = self.context.get("request")
-            user = request.user if request is not None else None
-            if user is not None and user.is_authenticated and user.pk == obj.author_id:
-                # Current user is the author of this anonymous post, show real author info
-                real_author = build_forum_author_payload(obj.author)
-                return {
-                    **real_author,
-                }
-            else:
-                # Mask author information when anonymous for other users
-                return {
-                    "id": _generate_anonymous_id(),
-                    "name": "Anonymous", 
-                    "avatar": None,
-                }
-        return build_forum_author_payload(obj.author)
 
     def get_commentsCount(self, obj: ForumPost) -> int:
-        # Prefer DB-annotated comments_count when available to avoid extra queries
-        annotated = getattr(obj, "comments_count", None)
-        if isinstance(annotated, int):
-            return annotated
-        return obj.comments.count()
+        if hasattr(obj, "comments_count"):
+            return obj.comments_count
+        # Include the same deleted placeholders as the paginated discussion.
+        return obj.comments.filter(visible_comments(self.context["request"].user)).count()
 
-    def get_isLiked(self, obj: ForumPost) -> bool:
-        request = self.context.get("request")
-        user = request.user if request is not None else None
-        if not user or not user.is_authenticated:
-            return False
-        # Prefer annotated flag to avoid per-object queries
-        annotated = getattr(obj, "is_liked", None)
-        if annotated is not None:
-            return bool(annotated)
-        return obj.likes.filter(user=user).exists()
+    @transaction.atomic
+    def create(self, validated_data):
+        user = self.context["request"].user
+        post = ForumPost.objects.create(author=user, **validated_data)
+        increment_forum_posts_count(user_id=user.pk)
+        return post
 
-    @override
-    def validate(self, attrs):  # type: ignore[override]
-        """Validate and sanitize content."""
-        # Sanitize content (always sanitize if provided)
-        if "content" in attrs:
-            raw = attrs.get("content")
-            attrs["content"] = sanitize_forum_html(raw)
-        return attrs
-
-    @override
-    def update(self, instance: ForumPost, validated_data):  # type: ignore[override]
-        incoming_keys = set(validated_data.keys())
-        before_html = instance.content or ""
-
-        with transaction.atomic():
-            # Mark edited on the instance before saving so it persists in the same write
-            mark_post_edited_if_fields_changed(post=instance, incoming_keys=incoming_keys)
-            instance = super().update(instance, validated_data)
-            cleanup_removed_images_for_post(before_html=before_html, post_after_update=instance)
-
-        return instance
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        post = get_object_or_404(
+            ForumPost.objects.select_for_update(no_key=True), pk=instance.pk, author=self.context["request"].user
+        )
+        before_html = post.content
+        fields = set(validated_data)
+        mark_post_edited_if_fields_changed(post=post, incoming_keys=fields)
+        for key, value in validated_data.items():
+            setattr(post, key, value)
+        post.save(update_fields=fields | {"is_edited", "updated_at"})
+        if "content" in fields:
+            cleanup_removed_images_for_post(before_html=before_html, post_after_update=post)
+        return post
 
 
-class ForumPostCommentSerializer(serializers.ModelSerializer):
-    """Serializer for forum comments (flat; optional reply target).
-
-    Exposes `replyTo` to let the frontend know if a comment is replying to another comment.
-    
-    Security note: HTML content is sanitized on both write (create/update) and read (to_representation)
-    to provide defense-in-depth against XSS attacks.
-    """
-
-    id = serializers.UUIDField(read_only=True)
-    author = serializers.SerializerMethodField()
-    likesCount = serializers.IntegerField(source="likes_count", read_only=True)
-    isLiked = serializers.SerializerMethodField()
-    createdAt = serializers.DateTimeField(source="created_at", read_only=True)
+class ForumPostCommentSerializer(ForumContentSerializer):
     replyTo = serializers.UUIDField(source="reply_to_id", allow_null=True, required=False)
     postId = serializers.UUIDField(source="post_id")
     isDeleted = serializers.BooleanField(source="is_deleted", read_only=True)
     repliesCount = serializers.IntegerField(source="replies_count", read_only=True)
-    isAnonymous = serializers.BooleanField(source="is_anonymous", required=False)
 
     class Meta:
         model = ForumPostComment
         fields = [
-            "id", "content", "author", "createdAt", "likesCount",
-            "isLiked", "isDeleted", "replyTo", "postId",
-            "repliesCount", "isAnonymous",
+            "id", "content", "author", "createdAt", "likesCount", "isLiked",
+            "isDeleted", "replyTo", "postId", "repliesCount", "isAnonymous",
         ]
-        extra_kwargs = {}
-    
-    @override
-    def to_representation(self, instance):
-        """Override to_representation to sanitize HTML content on output.
-        
-        This provides defense-in-depth: even if unsanitized content exists in the database
-        (e.g., from data migration or manual database edits), it will be sanitized when read.
-        """
-        data = super().to_representation(instance)
-        # Sanitize content field on output for security
-        if 'content' in data and data['content']:
-            data['content'] = sanitize_forum_html(data['content'])
-        return data
 
-    def get_author(self, obj: ForumPostComment) -> dict:
-        if obj.is_anonymous:
-            # Check if current user is the author of this anonymous comment
-            request = self.context.get("request")
-            user = request.user if request is not None else None
-            if user is not None and user.is_authenticated and user.pk == obj.author_id:
-                # Current user is the author of this anonymous comment, show real author info
-                real_author = build_forum_author_payload(obj.author)
-                return {
-                    **real_author,
-                }
-            else:
-                # Mask author information when anonymous for other users
-                return {
-                    "id": _generate_anonymous_id(),
-                    "name": "Anonymous",
-                    "avatar": None,
-                }
-        return build_forum_author_payload(obj.author)
+    def get_author(self, obj):
+        if obj.is_deleted:
+            return {"id": "", "name": "", "avatar": None}
+        return super().get_author(obj)
 
-    def get_isLiked(self, obj: ForumPostComment) -> bool:
-        request = self.context.get("request")
-        user = request.user if request is not None else None
-        if not user or not user.is_authenticated:
-            return False
-        # Prefer annotated flag to avoid per-object queries
-        annotated = getattr(obj, "is_liked", None)
-        if annotated is not None:
-            return bool(annotated)
-        return obj.likes.filter(user=user).exists()
-    
-    @override
-    def validate(self, attrs):  # type: ignore[override]
-        """Validate content and relations (postId, replyTo)."""
-        # Sanitize content (always sanitize if provided)
-        if "content" in attrs:
-            raw = attrs.get("content")
-            attrs["content"] = sanitize_forum_html(raw)
-
-        # Validate parent post existence when provided (required at field level on create)
-        post_id = attrs.get("post_id")
-        if post_id is not None and not ForumPost.objects.filter(pk=post_id).exists():
-            raise serializers.ValidationError({"postId": "invalid post id"})
-
-        # Validate reply target if provided
-        reply_to_id = attrs.get("reply_to_id")
-        if reply_to_id is not None:
-            try:
-                reply_to_obj = ForumPostComment.objects.get(pk=reply_to_id)
-            except ForumPostComment.DoesNotExist:
-                raise serializers.ValidationError({"replyTo": "invalid reply target id"})
-            if reply_to_obj.is_deleted:
-                raise serializers.ValidationError({"replyTo": "reply target has been deleted"})
-            # Ensure reply target belongs to the same post when post_id is present
-            if post_id is not None and str(reply_to_obj.post_id) != str(post_id):
-                raise serializers.ValidationError({"replyTo": "reply target does not belong to the given postId"})
-
-        return attrs
-
-    @override
-    def create(self, validated_data):  # type: ignore[override]
-        # Never trust author from payload/save(kwargs)
-        validated_data.pop("author", None)
-
-        request = self.context.get("request")
-        user = request.user if request is not None else None
-        if not user or not user.is_authenticated:
-            raise serializers.ValidationError({"detail": "Authentication required"})
-
-        with transaction.atomic():
-            comment = ForumPostComment.objects.create(author=user, **validated_data)
-            transaction.on_commit(lambda: increment_forum_post_comments_count(user_id=user.pk))
-
-        # Best-effort notification; errors should not block comment creation
+    @transaction.atomic
+    def create(self, validated_data):
+        user = self.context["request"].user
+        # Lock in post -> comment order. A parent can't disappear between validation and insert.
+        posts = ForumPost.objects.filter(visible_posts(user)).select_for_update(of=("self",), no_key=True)
         try:
-            emit_notifications_for_new_comment(comment=comment, actor=user)
-        except Exception:  # pragma: no cover
-            logger.warning("Failed to emit notifications for new forum comment %s", comment.pk, exc_info=True)
+            post = posts.get(pk=validated_data.pop("post_id"))
+        except ForumPost.DoesNotExist:
+            raise serializers.ValidationError({"postId": "invalid post id"}) from None
 
+        target = validated_data.pop("reply_to_id", None)
+        parent = None
+        if target is not None:
+            comments = post.comments.filter(visible_comments(user), is_deleted=False)
+            try:
+                parent = comments.select_for_update(of=("self",), no_key=True).get(pk=target)
+            except ForumPostComment.DoesNotExist:
+                raise serializers.ValidationError({"replyTo": "invalid reply target for this post"}) from None
+
+        comment = ForumPostComment.objects.create(author=user, post=post, reply_to=parent, **validated_data)
+        increment_forum_post_comments_count(user_id=user.pk)
+        emit_notifications_for_new_comment(comment=comment, actor=user)
+        comment.replies_count = 0
         return comment
-

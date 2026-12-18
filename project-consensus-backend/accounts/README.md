@@ -1,63 +1,43 @@
-# Accounts App
+# Accounts
 
-The Accounts app provides user-related models and endpoints, including a user Profile and a demo email verification flow used by registration.
+Django session authentication is shared by the website and the Apple client.
+Use [the CSRF flow](../../documentations/CSRF.md) for writes, including
+registration, login and password recovery. See [urls.py](urls.py) and
+[serializers.py](serializers.py) for the complete field definitions.
 
-## Models
+## Requests under `/api/accounts/`
 
-- `Profile`
-  - One-to-one with `AUTH_USER_MODEL`
-  - Fields: `nickname`, `avatar_url`
-  - Helper: `author_payload` returns `{ id, name, avatar }` used by the frontend "Author" type
+| Method and path | Inputs or behavior |
+| --- | --- |
+| GET `csrf/` | Sets the CSRF cookie and returns a masked `csrfToken` |
+| POST `send_verification_code/` | `email`. Success is generic even for an existing account |
+| POST `register/` | `username`, `nickname`, `password`, `password_confirm`. Supplying `email` requires `verification_code`. Success establishes a session |
+| POST `login/` | `username_or_email`, `password`. An ambiguous legacy email cannot select an account |
+| GET `me/` | Current account with private details, or HTTP 401 for guests |
+| PATCH `profile/` | Partial update of profile and visibility settings |
+| GET `users/{user_id}/` | Public profile and counts of public, attributed activity |
+| POST `password-reset/request/` | `email`. Resets require a unique active account with a usable password |
+| POST `password-reset/confirm/` | `uid`, `token`, `session_id`, `new_password`, `new_password_confirm` |
+| POST `password-change/` | Current and new password fields. The current session is refreshed |
+| POST `logout/` | Ends the session |
 
-Note: Email verification codes are not stored in the database. They are
-cached with a TTL for the registration flow.
+Login respects profile suspension. Existing sessions are checked on request.
+A signed-in password change keeps that session valid and invalidates others.
+`PASSWORD_CHANGE_RATE` limits attempts per account (default `10/minute`).
+`PASSWORD_CHANGE_COOLDOWN_SECONDS` controls the interval after a successful change.
+Recovery by email invalidates existing sessions. The link fragment passes
+`sid` as `session_id`. Recovery tokens stay out of new link request logs.
 
-## Serializers
+## State and visibility
 
-- `AuthorSerializer` — simple structure: `{ id, name, avatar }`
-- `ProfileSerializer` — for returning/updating profile information
-- `SendCodeSerializer` — input validation for sending a verification code
-- `RegisterSerializer` — input validation for register endpoint
+Use a shared private cache with a consistent `SECRET_KEY` on all workers.
+Verification digests expire after 900 seconds by default. The resend interval
+is 90 seconds and each code has five attempts. The address is locked during
+registration and verification reissue. Email delivery is independently
+enabled through the [mail settings](../README.celery-and-ops.md).
 
-## Endpoints
-
-Base path: `/api/auth/`
-
-- `POST /api/auth/send_verification_code/`
-
-  - Body: `{ "email": "user@connect.polyu.hk" }`
-  - Behavior: Generates a numeric code and stores it in cache with TTL
-
-- `POST /api/auth/register/`
-  - Body: `{ "nickname": "Alice", "email": "user@connect.polyu.hk", "verification_code": "123456", "password": "secret" }`
-  - Behavior: Validates the code within TTL, creates/updates a Django User and the associated Profile, and returns the profile payload
-
-## Settings
-
-- `AUTH_VERIFICATION_CODE_TTL_SECONDS`: integer TTL (seconds), default `900`.
-- `AUTH_VERIFICATION_REQUEST_INTERVAL_SECONDS`: throttle per email, default `60` seconds.
-
-## Notes
-
-- This flow is for demo purposes only. In production, integrate a real email provider and add:
-  - Rate limiting, per-IP limits, captchas
-  - Delivery tracking and bounce handling
-  - Stronger password policies and security checks
-
-## Examples
-
-Send code:
-
-```bash
-curl -X POST http://127.0.0.1:8000/api/auth/send_verification_code/ \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"user@connect.polyu.hk"}'
-```
-
-Register:
-
-```bash
-curl -X POST http://127.0.0.1:8000/api/auth/register/ \
-  -H 'Content-Type: application/json' \
-  -d '{"nickname":"Alice","email":"user@connect.polyu.hk","verification_code":"123456","password":"secret"}'
-```
+A profile can hide posts, comments and course reviews. Public activity, direct
+reads, searches, references and notifications follow the visibility of the
+content and its parent. The author retains access to their own visible
+discussion. Anonymous content has no public author link. Ratings continue to
+include private reviews. These controls leave the underlying data intact.

@@ -1,21 +1,25 @@
 from __future__ import annotations
 
 import logging
-from concurrent.futures import ThreadPoolExecutor
 
-from rest_framework import filters, permissions, status, viewsets
+from rest_framework import filters, permissions, serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
 from rest_framework.request import Request
 from rest_framework.response import Response
 from typing import override
 
-from translation.services import Translator, TranslationError
+from core.rich_text import FORUM
+from translation.throttles import TranslationUserThrottle
+from translation.views import translation_response
 
 from accounts.services.privacy_service import (
     can_view_forum_comments,
     can_view_forum_posts,
+    visible_posts,
+    visible_comments,
 )
+from core.ordering import StableOrderingFilter
 from core.permissions import IsAuthorOrReadOnly
 from core.views import BaseUserContentListView
 from .models import ForumPost, ForumPostComment
@@ -49,14 +53,14 @@ class ForumPostViewSet(viewsets.ModelViewSet):
     - DELETE /api/forum/posts/{id}/  delete
     """
 
-    queryset = ForumPost.objects.select_related("author").prefetch_related("comments")
+    queryset = ForumPost.objects.all()
     serializer_class = ForumPostSerializer
     permission_classes = [IsAuthorOrReadOnly]
 
     # Enable search and ordering
     # - Search: title, content, tags
     # - Ordering: by created_at (time), likes_count (likes), comments_count (computed)
-    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    filter_backends = [filters.SearchFilter, StableOrderingFilter]
     search_fields = ["title", "content", "tags"]
     ordering_fields = ["created_at", "updated_at", "likes_count", "comments_count", "id"]
     # Sensible default ordering for feeds without ML: newest first, break ties by engagement
@@ -71,7 +75,8 @@ class ForumPostViewSet(viewsets.ModelViewSet):
         # - with_user_interaction(): per-user is_liked flag
         qs = (
             ForumPost.objects.with_details()
-            .with_comments_count()
+            .filter(visible_posts(self.request.user))
+            .with_comments_count(self.request.user)
             .with_user_interaction(self.request.user)
         )
 
@@ -79,14 +84,12 @@ class ForumPostViewSet(viewsets.ModelViewSet):
         params = self.request.query_params
         author_id = params.get("author")
         if author_id:
-            qs = qs.filter(author_id=author_id)
+            author_id = serializers.IntegerField(min_value=1).run_validation(author_id)
+            qs = qs.filter(author_id=author_id, is_anonymous=False)
 
-        mine = params.get("mine")
-        if mine and self.request.user.is_authenticated:
+        if serializers.BooleanField().run_validation(params.get("mine", False)):
             qs = qs.filter(author_id=self.request.user.pk)
 
-        # Tag filtering: accepts repeated ?tags=foo&tags=bar and matches posts containing ALL selected tags
-        # Industry practice: tag filters usually narrow results; "all-of" semantics provide predictable filtering.
         tags = params.getlist("tags")
         if tags:
             # Normalize and deduplicate incoming tags while preserving order
@@ -106,36 +109,15 @@ class ForumPostViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["POST"], permission_classes=[permissions.IsAuthenticated])
     def toggle_like(self, request: Request, pk: str | None = None):
-        """Toggle like status for the post. If not liked, creates like; if already liked, removes like."""
-        assert pk is not None
         post = self.get_object()
-        user = request.user
-        try:
-            toggle_forum_post_like(user=user, post=post)
-            post = self.get_queryset().get(pk=pk)  # refresh annotations
-            serializer = self.get_serializer(post, context={"request": request})
-            return Response(serializer.data, status=status.HTTP_200_OK)
-        except Exception as e:  # pragma: no cover
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        toggle_forum_post_like(user=request.user, post=post)
+        return Response(self.get_serializer(self.get_object()).data)
     
     @action(detail=True, methods=["POST"], url_path="translate",
-            permission_classes=[permissions.AllowAny])
+            permission_classes=[permissions.AllowAny], throttle_classes=[TranslationUserThrottle])
     def translate(self, request: Request, pk: str | None = None):
         post = self.get_object()
-        target_language = request.data.get("target_language")
-        if not target_language:
-            return Response({"detail": "translation.targetLanguageRequired"}, status=status.HTTP_400_BAD_REQUEST)
-        try:
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                title_future = pool.submit(Translator.translate, post.title, target_language)
-                content_future = pool.submit(Translator.translate, post.content, target_language)
-                translated_title = title_future.result()
-                translated_content = content_future.result()
-        except ValueError:
-            return Response({"detail": "translation.unsupportedLanguage"}, status=status.HTTP_400_BAD_REQUEST)
-        except TranslationError:
-            return Response({"detail": "translation.serviceUnavailable"}, status=status.HTTP_502_BAD_GATEWAY)
-        return Response({"title": translated_title, "content": translated_content}, status=status.HTTP_200_OK)
+        return translation_response(request, content=post.content, tags=FORUM, title=post.title)
 
     @action(detail=False, methods=["GET"], url_path="stats", permission_classes=[permissions.AllowAny])
     def stats(self, request: Request):
@@ -152,7 +134,7 @@ class ForumPostCommentViewSet(viewsets.ModelViewSet):
     - others same as standard REST actions
     """
 
-    queryset = ForumPostComment.objects.select_related("author", "post", "reply_to")
+    queryset = ForumPostComment.objects.all()
     serializer_class = ForumPostCommentSerializer
     permission_classes = [IsAuthorOrReadOnly]
     pagination_class = DefaultPageNumberPagination
@@ -162,7 +144,8 @@ class ForumPostCommentViewSet(viewsets.ModelViewSet):
         # Base queryset with common eager-loading and annotations.
         qs = (
             ForumPostComment.objects.with_details()
-            .with_replies_count()
+            .filter(visible_comments(self.request.user), visible_posts(self.request.user, "post__"))
+            .with_replies_count(self.request.user)
             .with_user_interaction(self.request.user)
         )
 
@@ -170,11 +153,12 @@ class ForumPostCommentViewSet(viewsets.ModelViewSet):
         reply_to_id = self.request.query_params.get("replyTo")
         if post_id:
             # Return 404 if the parent post is missing
-            if not ForumPost.objects.filter(pk=post_id).exists():
+            post_id = serializers.UUIDField().run_validation(post_id)
+            if not ForumPost.objects.filter(visible_posts(self.request.user), pk=post_id).exists():
                 raise NotFound("Post not found")
             qs = qs.filter(post_id=post_id)
         if reply_to_id:
-            qs = qs.filter(reply_to_id=reply_to_id)
+            qs = qs.filter(reply_to_id=serializers.UUIDField().run_validation(reply_to_id))
 
         # Consistent ordering: oldest first (ascending)
         return qs.order_by("created_at", "id")
@@ -223,8 +207,9 @@ class ForumPostCommentViewSet(viewsets.ModelViewSet):
         max_page_size = getattr(self.pagination_class, "max_page_size", 100) or 100
         try:
             payload = compute_forum_post_comment_position(
-                post_id=post_id,
-                comment_id=comment_id,
+                viewer=request.user,
+                post_id=serializers.UUIDField().run_validation(post_id),
+                comment_id=serializers.UUIDField().run_validation(comment_id),
                 page_size_param=page_size_param,
                 default_page_size=int(default_page_size),
                 max_page_size=int(max_page_size),
@@ -242,37 +227,18 @@ class ForumPostCommentViewSet(viewsets.ModelViewSet):
         return Response(payload, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=["POST"], url_path="translate",
-            permission_classes=[permissions.AllowAny])
+            permission_classes=[permissions.AllowAny], throttle_classes=[TranslationUserThrottle])
     def translate(self, request: Request, pk: str | None = None):
         comment = self.get_object()
         if comment.is_deleted:
             return Response({"detail": "translation.notFound"}, status=status.HTTP_404_NOT_FOUND)
-        target_language = request.data.get("target_language")
-        if not target_language:
-            return Response({"detail": "translation.targetLanguageRequired"}, status=status.HTTP_400_BAD_REQUEST)
-        try:
-            translated_content = Translator.translate(comment.content, target_language)
-        except ValueError:
-            return Response({"detail": "translation.unsupportedLanguage"}, status=status.HTTP_400_BAD_REQUEST)
-        except TranslationError:
-            return Response({"detail": "translation.serviceUnavailable"}, status=status.HTTP_502_BAD_GATEWAY)
-        return Response({"content": translated_content}, status=status.HTTP_200_OK)
+        return translation_response(request, content=comment.content, tags=FORUM)
 
     @action(detail=True, methods=["POST"], permission_classes=[permissions.IsAuthenticated])
     def toggle_like(self, request: Request, pk: str | None = None):
-        # Toggle like status for the comment. If not liked, creates like; if already liked, removes like.
-        assert pk is not None
         comment = self.get_object()
-        if comment.is_deleted:  # Disallow liking a deleted comment
-            return Response({"detail": "Cannot like a deleted comment"}, status=status.HTTP_400_BAD_REQUEST)
-        user = request.user
-        try:
-            toggle_forum_comment_like(user=user, comment=comment)
-            comment = self.get_queryset().get(pk=pk)
-            serializer = self.get_serializer(comment, context={"request": request})
-            return Response(serializer.data, status=status.HTTP_200_OK)
-        except Exception as e:  # pragma: no cover
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        toggle_forum_comment_like(user=request.user, comment=comment)
+        return Response(self.get_serializer(self.get_object()).data)
 
 
 class UserPostsListView(BaseUserContentListView):
@@ -294,10 +260,11 @@ class UserPostsListView(BaseUserContentListView):
         """
         return (
             ForumPost.objects.with_details()
-            .with_comments_count()
+            .filter(visible_posts(self.request.user))
+            .with_comments_count(self.request.user)
             .with_user_interaction(self.request.user)
             .filter(author=target_user)
-            .order_by("-created_at")
+            .order_by("-created_at", "-id")
         )
 
 
@@ -320,8 +287,9 @@ class UserCommentsListView(BaseUserContentListView):
         """
         return (
             ForumPostComment.objects.with_details()
-            .with_replies_count()
+            .filter(visible_comments(self.request.user), visible_posts(self.request.user, "post__"))
+            .with_replies_count(self.request.user)
             .with_user_interaction(self.request.user)
             .filter(author=target_user, is_deleted=False)
-            .order_by("-created_at")
+            .order_by("-created_at", "-id")
         )

@@ -1,151 +1,102 @@
-# Backend Architecture, Connection Configuration, Failover, and Retry Guide
+# Backend operations
 
-This document explains the backend architecture, dependency connections, Celery/Redis/email reliability settings, failover, and retry strategies based on the current codebase and scripts. Key files involved:
+Read [the initialization and upgrade guide](README.md) before changing a
+catalog. Schema deployment and reviewed teacher synchronization are separate
+operations. Neither belongs in the web or worker startup command.
 
-- `project-consensus-backend/config/settings.py`
-- `project-consensus-backend/config/celery.py`
-- `project-consensus-backend/accounts/services/email_service.py`
-- `project-consensus-backend/accounts/tasks.py`
-- `project-consensus-backend/accounts/views.py`
-- `project-consensus-backend/docker-compose.yml`
-- `project-consensus-backend/scripts/start-celery.sh`
-- `project-consensus-backend/scripts/dev-reset.sh`
+## Local services
 
-```mermaid
-graph LR
-  subgraph "Django API"
-    A[Django + DRF]
-  end
-  A -->|"DATABASE_URL"| B[(PostgreSQL 17<br/>via Docker)]
-  A -->|"Cache/Throttle"| C[Cache<br/>(default LocMem,<br/>configurable via CACHE_URL)]
-  A -->|"S3Storage"| D[Cloudflare R2]
-  A -->|"Resend API"| E[Transactional Email]
-  A -->|"Celery Broker"| F[Redis]
-  F -->|"Fetch Tasks"| G[Celery Worker]
-  G -->|"Send"| E
-```
+Run `NO_RUN=1 bash scripts/dev-restart.sh` from the backend directory. It
+installs the hashed runtime, creates a private `.env` only on first use and
+waits up to 90 seconds for PostgreSQL 17 and Redis 8.2 to be healthy.
+Use `bash scripts/dev-restart.sh` without `NO_RUN` to start the loopback web
+server. The restart script preserves the volumes and skips migrations.
+`dev-reset.sh` requires a local Docker socket. Before deleting both volumes
+and migrating it checks that Django targets the Compose database on localhost
+or 127.0.0.1, using the configured database name and published port. An
+exported `DATABASE_URL` overrides the local `.env` file.
 
-## Architecture and Key Modules
+Compose publishes ports on 127.0.0.1. To isolate a second stack, give it a
+distinct `COMPOSE_PROJECT_NAME`, `LOCAL_POSTGRES_CONTAINER` and
+`LOCAL_REDIS_CONTAINER`. Set `LOCAL_POSTGRES_PORT` and `LOCAL_REDIS_PORT`
+and update the corresponding URLs in that checkout. Verify the bindings with
+`docker compose ps`. Editing the Compose file alone leaves running containers
+unchanged. The sample credentials in [env.example](env.example) are local only.
 
-- **Django API**: Applications located in `accounts/`, `courses/`, `forum/`, etc.
-- **Database**: PostgreSQL 17 (Docker container name `dj_db17`), connected via `DATABASE_URL` from `.env`.
-- **Task Queue**: Celery uses Redis as the broker (Docker container name `dj_redis`).
-- **Result Storage**: Default `CELERY_RESULT_BACKEND='rpc://'` (temporary results, not persistent).
-- **Object Storage**: Cloudflare R2 (via `storages.backends.s3.S3Storage`).
-- **Email Sending**: Resend API, service encapsulated in `accounts/services/email_service.py`, async tasks in `accounts/tasks.py`.
+Compose and CI pin the same PostgreSQL and Redis images. For a patch update,
+review both projects' release notes and update the tags and multi-platform
+image digests together. On an existing stack, verify the project name,
+mounts and a restore of each backup before changing images. Test the new
+versions on the restored copies, including collation and index checks for
+PostgreSQL. Run `docker compose up -d --wait db redis` to keep the existing
+named volumes. Verify both ports and application access after the restart.
 
-## Connection Configuration (.env and settings)
+## Web and worker configuration
 
-- **Django Basics**
-  - `DEBUG`, `SECRET_KEY`, `ALLOWED_HOSTS`, `LANGUAGE_CODE`, `TIME_ZONE`
-  - CORS/CSRF: `CORS_ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS`
-- **PostgreSQL**
-  - `DATABASE_URL` example: `postgresql://postgres:postgres@localhost:5432/appdb`
-  - Compose exposes `5432:5432` (see `docker-compose.yml`)
-- **Redis (Celery Broker)**
-  - `CELERY_BROKER_URL` example: `redis://:redis_secure_password@localhost:6379/0`
-  - Note: Password must match `--requirepass redis_secure_password` in `docker-compose.yml`
-- **Celery**
-  - `config/celery.py` loads `CELERY_*` configurations from `settings.py` via `namespace='CELERY'`
-  - Reliability related (see next section)
-- **Object Storage (R2)**
-  - `R2_ACCOUNT_ID`, `R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_PUBLIC_DOMAIN`
-  - `STORAGES["default"]` points to S3Storage and sets `endpoint_url` to R2
-- **Email (Resend)**
-  - `EMAIL_ENABLED`, `RESEND_API_KEY`, `EMAIL_FROM_ADDRESS`, `EMAIL_REPLY_TO`
-  - Recommended to quote values containing spaces: `"PolyU Life <noreply@polyu.life>"`
+Use service variables based on [.env.example](.env.example). Keep a stable
+secret key, `DEBUG=False`, an explicit `ALLOWED_HOSTS` list and an HTTPS
+`FRONTEND_BASE_URL`. Set both allowed origins lists to the exact web origins.
+See [browser sessions](../documentations/CSRF.md) before changing cookie scope.
 
-**Tips:**
+The proxy must replace forwarding headers and prevent direct origin access.
+Railway detection uses `RAILWAY_ENVIRONMENT_ID`. It enables
+`TRUST_PROXY_HTTPS` for the terminating proxy and `TRUST_REAL_IP` for
+`X-Real-IP`. Verify both at the actual ingress. For other environments,
+enable each only after confirming that header is reliable. Leave
+`USE_X_FORWARDED_HOST` off. Choose either the real-IP header or a known
+`TRUSTED_PROXY_COUNT` for DRF. The default count is zero.
 
-- If the same key appears multiple times in `.env`, the last one takes precedence (e.g., your `R2_PUBLIC_DOMAIN` has two lines, the last one takes effect).
-- `EMAIL_TIMEOUT_SECONDS` in your `.env` is not currently used by the codebase.
+The health probe uses `/api/health/`. Other routes redirect to HTTPS by
+default outside debug. HSTS starts at 300 seconds. Increase it only after
+checking TLS on the deployed domains. Include subdomains or request preload
+only after reviewing those commitments. CI exercises the opt-in configuration.
 
-## Celery/Redis Reliability and Retry
+Run `python manage.py check --deploy` with the deployment settings. Investigate
+warnings before release. Build static assets with
+`python manage.py collectstatic --noinput`. Confirm the migration plan on
+the actual target before applying it once. Keep `SEED_DEMO_DATA=false`.
 
-- **Broker Auto-reconnection (Global)** (`config/settings.py`)
-  - `CELERY_BROKER_CONNECTION_RETRY = True`
-  - `CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True`
-  - `CELERY_BROKER_CONNECTION_MAX_RETRIES = None` (infinite retries)
-- **Task Acknowledgment/Loss Handling**
-  - `CELERY_TASK_ACKS_LATE = True` (acknowledge tasks after completion to avoid loss on worker crash)
-  - `CELERY_TASK_REJECT_ON_WORKER_LOST = True` (requeue tasks if worker is lost)
-- **Visibility Timeout/Health Check (Redis Transport Layer)**
-  - `CELERY_BROKER_TRANSPORT_OPTIONS = { visibility_timeout: 3600, health_check_interval: 30, ... }`
-  - macOS does not set socket keepalive options; Linux enables keepalive for faster disconnection detection (platform differentiation already in code)
-- **Task-level Retry (Exponential Backoff + Jitter)** (`accounts/tasks.py`)
-  - `@shared_task(... max_retries=3, default_retry_delay=60, autoretry_for=(Exception,), retry_backoff=True, retry_jitter=True, retry_backoff_max=600)` (verification email task)
-  - Password reset task also has auto-retry configured (without `retry_backoff_max`, but with `retry_backoff=True`)
-- **Worker Runtime Parameters**
-  - `scripts/start-celery.sh` startup parameters:
-    - `--concurrency=8`
-    - `--time-limit=300`, `--soft-time-limit=240`
-  - Note: Script's `time-limit` overrides `CELERY_TASK_TIME_LIMIT/SOFT_TIME_LIMIT` in `settings.py` (settings: 30/25 minutes, script: 5/4 minutes). Script takes precedence.
+## Redis and mail
 
-## Failover and Fallback Strategies
+Use private Redis with access controls and encrypted transport when appropriate.
+The local examples use separate database numbers for each workload.
+Database numbers separate keys but still share memory and eviction policy.
 
-- **Email Sending Fallback** (`accounts/views.py`)
-  - When `EMAIL_ENABLED=True` and `EMAIL_USE_CELERY=True`:
-    - Prefer async delivery: `send_*_email_async.delay(...)`
-    - If task queuing fails: Catch exception and "fallback to synchronous sending" to ensure users may still receive emails promptly (won't block user interface flow)
-  - When `EMAIL_ENABLED=True` and `EMAIL_USE_CELERY=False`:
-    - Use synchronous sending (development/fallback scenario)
-  - When `EMAIL_ENABLED=False`:
-    - No actual email sending; print verification code or reset link in logs (development mode)
-- **Security-friendly Behavior for Verification Requests** (`accounts/views.py`)
-  - For registered emails: Don't actually send email, but return success and set throttling to avoid account enumeration
-  - Sending rate limiting: Use DRF throttle and cache for rate limiting and TTL control
-- **Redis Unavailability Protection**
-  - `scripts/start-celery.sh` checks Redis reachability before startup (`redis-cli` or `docker exec dj_redis redis-cli`), exits with prompt to start Redis if unreachable
-  - Celery globally enables broker auto-reconnection; continues working after Redis recovery
+| Setting | Purpose |
+| --- | --- |
+| `CACHE_URL` | Shared verification digests, attempt budgets, reset sessions and throttles across all web processes |
+| `CELERY_BROKER_URL` | Queue for workers using the same broker and mail configuration as the web service |
+| `NOTIFICATIONS_REDIS_URL` | Ordered events, sequence counters and replay lists for live notifications |
 
-## Script Descriptions
+An in-process cache splits rate limits and one-time state between workers.
+Do not clear the shared cache during a catalog update. For notifications use a
+Redis service that supports multi-key Lua scripts, lists and Pub/Sub. The
+current keys assume a single shard. Enable `NOTIFICATIONS_SSE_ENABLED` only
+with ASGI, a streaming proxy and a working notification Redis. Verify
+`/api/notifications/sse_status/` and a signed-in stream. Ordinary inbox
+requests remain available without streaming.
 
-- **`scripts/dev-reset.sh`**
-  - Create and activate virtual environment, install dependencies
-  - If no `.env`, write a minimal usable template
-  - `docker compose down -v && docker compose up -d db redis` reset and start Postgres and Redis
-  - Wait for `dj_db17` and `dj_redis` to be healthy (up to 60s)
-  - Free port 8000 (if occupied)
-  - Run `python manage.py migrate`
-  - Start `runserver` by default (can skip with `NO_RUN=1`)
-- **`scripts/start-celery.sh`**
-  - Check if `.env` exists (warn but don't interrupt)
-  - Check Redis reachability via `redis-cli` or `docker exec`, exit with prompt to `docker compose up -d redis` if unreachable
-  - Start Celery Worker:
-    - `-A config worker --loglevel=info --concurrency=8 --max-tasks-per-child=1000 --time-limit=300 --soft-time-limit=240`
+For email enable `EMAIL_ENABLED`, set `RESEND_API_KEY` and verify the sender
+domain, From and Reply-To addresses. To send asynchronously, set
+`EMAIL_USE_CELERY=true` and run `bash scripts/start-celery.sh` as a separate
+worker. Set `CELERY_WORKER_CONCURRENCY` to fit the available memory.
+Check a fresh worker with `celery -A config inspect ping`.
 
-## Recommended Local Development Steps
+Celery retries startup connections. Mail tasks ignore results and retry
+delivery errors up to three times with exponential backoff and jitter.
+A broker connection failure while dispatching triggers synchronous delivery.
+Late acknowledgement permits redelivery after worker failure. Task argument
+representations are redacted, but the broker message contains delivery data.
+Restrict queue, logs and monitoring access. Test with a controlled mailbox.
+A generic public success response cannot confirm mail delivery.
 
-1. Start Dependencies and Backend
-   ```bash
-   # In project-consensus-backend/ directory
-   bash scripts/dev-reset.sh
-   # Browser access: http://127.0.0.1:8000/api/health/ expected {"status":"ok"}
-   ```
-2. Start Celery Worker (for async emails)
-   ```bash
-   # Ensure .env has:
-   # EMAIL_ENABLED=true
-   # EMAIL_USE_CELERY=true
-   # CELERY_BROKER_URL=redis://:redis_secure_password@localhost:6379/0
-   bash scripts/start-celery.sh
-   ```
-3. Frontend-Backend Integration
-   - CORS/CSRF: Add frontend origin to `CORS_ALLOWED_ORIGINS` and `CSRF_TRUSTED_ORIGINS`
+## Client rollout
 
-## Common Issues and Troubleshooting
-
-- **Redis Connection Failed**
-  - Confirm `docker compose up -d redis` is running, password matches `CELERY_BROKER_URL` (`redis_secure_password`)
-  - Running `bash scripts/start-celery.sh` provides clear prompts
-- **Postgres Not Ready or Port Conflict**
-  - `docker compose logs -f db` check health checks
-  - If local port 5432 is occupied, change port in `docker-compose.yml` and sync update `DATABASE_URL` in `.env`
-- **Email Not Sending**
-  - Confirm `EMAIL_ENABLED=true` and `RESEND_API_KEY` is valid, domain verified through Resend
-  - For async: Confirm `EMAIL_USE_CELERY=true` and Celery Worker is running
-  - Development mode (`EMAIL_ENABLED=false`): Logs print verification code/reset link
-- **Duplicate .env Keys**
-  - Later defined values override previous ones, ensure final values meet expectations
-- **Timeout Settings**
-  - `EMAIL_TIMEOUT_SECONDS` in `.env` is not currently used (can be integrated into `EmailService` if needed)
+Deploy browser and native clients with the CSRF bootstrap first. Keep the
+existing cookie domains during that step. Release the updated API and mail
+worker together and verify both old and new reset links. Verification codes and
+reset session state issued by older code may need to be requested again.
+Check host-only cookies on the real domains before retiring domain cookies.
+Validate uploads against a dedicated media host and set matching frontend and
+backend image allowlists. See [core](core/README.md) and
+[accounts](accounts/README.md) for the API contracts.

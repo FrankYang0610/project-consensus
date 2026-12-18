@@ -1,10 +1,10 @@
 services:
   db:
-    image: postgres:17
-    container_name: dj_db17
+    image: postgres:17.12-trixie@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+    container_name: ${LOCAL_POSTGRES_CONTAINER:-dj_db17}
     restart: unless-stopped
     ports:
-      - "5432:5432"
+      - "127.0.0.1:${LOCAL_POSTGRES_PORT:-5432}:5432"
     environment:
       POSTGRES_DB: appdb
       POSTGRES_USER: postgres
@@ -20,11 +20,11 @@ services:
       - app_network
 
   redis:
-    image: redis:latest
-    container_name: dj_redis
+    image: redis:8.2.13@sha256:6958cfe3442d4b115602fcba225504639ce0044f8839dd7f0923220ce9acfc15
+    container_name: ${LOCAL_REDIS_CONTAINER:-dj_redis}
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "127.0.0.1:${LOCAL_REDIS_PORT:-6379}:6379"
     command: redis-server --appendonly yes --requirepass redis_secure_password
     healthcheck:
       test: ["CMD", "redis-cli", "-a", "redis_secure_password", "ping"]

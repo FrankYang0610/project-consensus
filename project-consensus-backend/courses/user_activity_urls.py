@@ -8,5 +8,5 @@ urlpatterns = [
     path("my-reviews/", views.UserReviewsListView.as_view(), name="my_reviews"),
 
     # Public user course review activity
-    path("users/<str:user_id>/reviews/", views.UserReviewsListView.as_view(), name="public_user_reviews"),
+    path("users/<int:user_id>/reviews/", views.UserReviewsListView.as_view(), name="public_user_reviews"),
 ]
