@@ -105,7 +105,7 @@ function HomePageContent() {
                     ))}
                     {/* "View more" card at the end of the scroller */}
                     <Link href="/courses/latest-reviews"
-                      className="flex h-full min-h-[220px] cursor-pointer items-center justify-center border-dashed border-muted-foreground/40 bg-background/80 hover:border-primary/60 hover:bg-primary/5 transition-colors"
+                      className="flex h-full min-h-[220px] cursor-pointer items-center justify-center rounded-xl border border-dashed border-muted-foreground/40 bg-background/80 hover:border-primary/60 hover:bg-primary/5 transition-colors"
                     >
                       <div className="flex h-full w-full flex-col items-center justify-center py-5">
                         <p className="text-sm font-semibold text-foreground text-center">

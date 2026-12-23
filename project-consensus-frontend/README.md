@@ -22,7 +22,7 @@ bundle. Only use public values.
 | --- | --- |
 | `NEXT_PUBLIC_API_BASE_URL` | Absolute API origin such as `https://api.example.com`, without `/api`. An empty value in production routes browser requests through the same origin |
 | `NEXT_PUBLIC_SITE_URL` | Public HTTPS site origin for metadata. Required for server-rendered Wiki pages when the API base is empty or relative |
-| `NEXT_PUBLIC_ALLOWED_IMAGE_HOSTS` | Comma-separated HTTPS image hosts consistent with the backend media configuration |
+| `NEXT_PUBLIC_ALLOWED_IMAGE_HOSTS` | Comma-separated HTTPS image hosts matching the backend. Unset or blank values use `image.polyu.life`. A nonempty list replaces the default. |
 | `NEXT_PUBLIC_CKEDITOR_LICENSE_KEY` | Client license key when required for your distribution. Confirm licensing before relying on the GPL default |
 
 Only the configured API origin is added to the browser connection policy.

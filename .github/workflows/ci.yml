@@ -132,4 +132,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
+        env:
+          # Exercise the default avatar and rich-text host with an empty override.
+          NEXT_PUBLIC_ALLOWED_IMAGE_HOSTS: ""
       - run: npm run build

@@ -44,6 +44,10 @@ RATING_FIELDS = {"attr_difficulty", "attr_workload", "attr_grading", "attr_gain"
 
 def validate_course_review(attrs: dict, instance: CourseReview | None) -> dict:
     """A term belongs to the review, whether or not the user chooses to rate."""
+    # Null carries no score. Changing the rating mode requires onlyText.
+    if attrs.get("overall_rating") is None:
+        attrs.pop("overall_rating", None)
+
     previously_text = instance is not None and instance.only_text
     if attrs.get("only_text", previously_text):
         if "overall_rating" in attrs or RATING_FIELDS.intersection(attrs):

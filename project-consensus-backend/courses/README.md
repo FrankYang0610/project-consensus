@@ -7,7 +7,7 @@ This module strictly aligns with frontend `src/types/course.ts` and `CourseDetai
 This module provides a complete course evaluation system, including:
 
 - **Course Information Management**: Basic course info, terms, instructors, rating and attribute aggregations
-- **Course Review System**: Supports rating reviews (0-10 score + four dimensions) and text-only reviews, with anonymous posting
+- **Course Review System** supports ratings from 1 to 10 with four dimensions, text-only reviews and anonymous posting.
 - **Review Reply System**: Single-level reply structure, supports @mention user replies
 - **Like and Vote**: Review/reply likes (idempotent operations), course recommend/not-recommend voting
 - **Advanced Filtering and Sorting**: Multi-dimensional filtering (rating range, term, department, course category, level, etc.), multiple sorting options
@@ -77,7 +77,7 @@ This module provides a complete course evaluation system, including:
 - `CourseReview`
 
   - Aligns with frontend `CourseReview`: overall rating, content, likes count, term (year/semester), replies count, anonymous/text-only flags
-  - Text field: `content` is `TextField`, stores HTML string output from frontend editor (Note: current stage doesn't sanitize HTML on server side; frontend display side limits/sanitizes; server-side whitelist sanitization will be added later)
+  - `content` stores sanitized HTML from the review editor.
 
 - `CourseReviewReply`
 
@@ -104,10 +104,9 @@ This module provides a complete course evaluation system, including:
     - `attributes.difficulty|workload|grading|gain` → `attr_difficulty|attr_workload|attr_grading|attr_gain`
     - `term.year|term.semester` → `term_year|term_semester`
     - `isAnonymous` → `is_anonymous`, `onlyText` → `only_text`, `content` → `content`
-  - Validation (when onlyText=false):
-    - `overallRating` required, range 0–10 (range enforcement by frontend/business logic; serializer checks existence and type)
-    - `attributes` four dimensions (difficulty/workload/grading/gain) all required and must be strings
-    - `term` optional; if provided, `year` must be integer, `semester ∈ {spring, summer, fall}`
+  - Creating a rated review or switching to `onlyText=false` requires a score from 1 to 10 and all four attributes. An existing rated review accepts partial edits.
+  - A null `overallRating` or `attributes` supplies no rating data. It leaves existing ratings unchanged on PATCH. Set `onlyText=true` to stop contributing to the average.
+  - Both review modes accept an optional `term`. Supply a year from 1 to 9999 and a semester of `spring`, `summer` or `fall` together. On PATCH, omit `term` to keep it or send `{"term": null}` to clear it. This leaves the course's own terms unchanged.
   - Anonymous display: Hides identity except from author (` author.name = Anonymous`)
 
 - `CourseReviewReplySerializer`
@@ -255,10 +254,7 @@ About `level`:
 - Frontend needs each item in `teachers[]` to include `id` and `name`, `avatarUrl` optional
 - `otherTeacherCourses` is computed field; recommend creating separate `Course` records for same `subjectCode` with different instructors
 - `credits` stored as string, convenient for compatibility with "3.0" or "TBD" display
-- Review content (`content`) currently stored as-is (HTML string), frontend reply rendering does strict whitelist sanitization; server-side sanitization will be introduced later for enhanced security
-  - `userVote` (only returned in course "detail" when logged in; not returned in course "list"): current user's vote state for this course (`recommend` | `notRecommend` | `null`)
-    - To avoid N+1 queries, only annotated via subquery `_user_vote` in detail retrieval (`CourseViewSet.get_queryset`) for serializer
-    - Detail falls back to single record query if not annotated; list doesn't include this field to reduce load
+- Course detail responses include `userVote` (`recommend` | `notRecommend` | `null`). List responses omit it.
 
 ## Auxiliary Metadata (Department List)
 
@@ -345,26 +341,9 @@ with transaction.atomic():
 
 ### 2. HTML Content Security (XSS Protection)
 
-Uses **read + write double protection** strategy:
+The [serializers](serializers.py) apply the [HTML policy](../core/rich_text.py) before passing validated content to the write services. A review needs text or an image with an allowed HTTPS source. Replies strip images and require text. Empty markup and whitespace return HTTP 400 without changing the review or reply counts.
 
-- **Write-time sanitization**: `create()`/`update()` methods call `bleach.clean()` to sanitize HTML
-- **Read-time sanitization**: `to_representation()` sanitizes again, defending against unsafe content already in database
-- **Whitelist strategy**: Only allows basic formatting tags (p/h1-h3/ul/ol/li/strong/em/code/pre/blockquote/table), forbids dangerous tags like script/iframe/style
-
-```python
-ALLOWED_TAGS = [
-    'p', 'h1', 'h2', 'h3', 'ul', 'ol', 'li', 'br',
-    'strong', 'em', 'code', 'pre', 'blockquote',
-    'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th',
-]
-ALLOWED_ATTRS = {
-    'td': ['colspan', 'rowspan', 'align'],
-    'th': ['colspan', 'rowspan', 'align'],
-    'code': ['class'],  # Support syntax highlighting
-    'pre': ['class'],
-    'ol': ['start'],
-}
-```
+The serializers also clean HTML on read so older records follow the same display policy.
 
 ### 3. Performance Optimization
 
@@ -389,7 +368,7 @@ if self.action == "retrieve":
 
 - **Rating review vs text-only review**:
 
-  - `onlyText=false`: must provide `overallRating` (0-10) and four dimension attributes (difficulty/workload/grading/gain)
+  - `onlyText=false` requires an overall rating from 1 to 10 and four dimensions (difficulty, workload, grading and gain).
   - `onlyText=true`: skip rating validation, `overall_rating` auto set to 0, doesn't participate in course average calculation
 
 - **Anonymous Protection**:

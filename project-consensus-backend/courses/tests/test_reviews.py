@@ -2,7 +2,7 @@ from unittest.mock import patch
 from uuid import UUID
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from accounts.models import Profile
@@ -78,6 +78,75 @@ class ReviewWriteTests(TestCase):
         self.course.refresh_from_db()
         self.assertEqual((self.course.term_year, self.course.term_semester), (2025, "fall"))
         self.assertEqual(self.course.rating_score, 0)
+
+    def test_null_term_clears_both_columns_without_changing_ratings(self):
+        self.create_review(**self.rated)
+        response = self.client.patch(self.detail, {"term": None}, format="json")
+        self.assertEqual(response.status_code, 200, response.json())
+        self.assertIsNone(response.json()["term"])
+        review = CourseReview.objects.get()
+        self.assertEqual((review.term_year, review.term_semester), (None, ""))
+        self.assertTrue(review.is_edited)
+        self.assertEqual(response.json()["overallRating"], self.rated["overallRating"])
+        self.assertEqual(response.json()["attributes"], self.rated["attributes"])
+        self.course.refresh_from_db()
+        self.assertEqual((self.course.term_year, self.course.term_semester), (2025, "fall"))
+
+    def test_null_scores_do_not_supply_or_erase_a_rating(self):
+        empty = {"overallRating": None, "attributes": None}
+        created = self.create_review(term=None, **empty)
+        self.assertIsNone(created["term"])
+        self.assertEqual(created["overallRating"], 0)
+        self.assertIsNone(created["attributes"])
+        for key in empty:
+            with self.subTest(field=key):
+                payload = self.rated | {key: None}
+                self.assertEqual(self.client.patch(self.detail, payload, format="json").status_code, 400)
+        self.assertEqual(self.client.patch(self.detail, self.rated, format="json").status_code, 200)
+        before = CourseReview.objects.values().get()
+        self.assertEqual(self.client.patch(self.detail, empty, format="json").status_code, 200)
+        self.assertEqual(CourseReview.objects.values().get(), before)
+        text = self.client.patch(self.detail, {"onlyText": True, **empty}, format="json")
+        self.assertEqual(text.status_code, 200, text.json())
+        self.assertEqual(text.json()["overallRating"], 0)
+        self.assertIsNone(text.json()["attributes"])
+
+    def test_empty_html_cannot_create_or_replace_a_review(self):
+        for content in ("<p>   </p>", "<p>&nbsp;<br></p>", '<img src="https://other.invalid/a.jpg" alt="photo">'):
+            with self.subTest(content=content):
+                response = self.client.post(self.url, self.text_only | {"content": content}, format="json")
+                self.assertEqual(response.status_code, 400, response.json())
+                self.assertIn("content", response.json())
+        self.assertFalse(CourseReview.objects.exists())
+        self.create_review()
+        before = CourseReview.objects.values().get()
+        response = self.client.patch(self.detail, {"content": "<p><br></p>"}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(CourseReview.objects.values().get(), before)
+
+    def test_review_preserves_text_entities_and_strips_disallowed_image_sources(self):
+        text = "<p>R&amp;D · 2 &lt; 3</p>"
+        review = self.create_review(content=text + '<img src="https://other.invalid/photo.jpg">')
+        self.assertEqual(review["content"], text + "<img>")
+        self.assertEqual(CourseReview.objects.get().content, review["content"])
+
+    @override_settings(ALLOWED_IMAGE_HOSTS=["media.example.org"])
+    def test_review_accepts_an_allowed_image_but_replies_require_text(self):
+        image = '<img src="https://media.example.org/images/example.png">'
+        review = self.create_review(content=image)
+        self.assertEqual(review["content"], image)
+        for content in (image, "<p> &nbsp; </p>"):
+            with self.subTest(content=content):
+                payload = {"reviewId": review["id"], "content": content}
+                response = self.client.post("/api/replies/", payload, format="json")
+                self.assertEqual(response.status_code, 400, response.json())
+                self.assertIn("content", response.json())
+        self.assertFalse(CourseReviewReply.objects.exists())
+        self.assertEqual(CourseReview.objects.get().replies_count, 0)
+        payload = {"reviewId": review["id"], "content": f"<p>Helpful{image}</p>"}
+        response = self.client.post("/api/replies/", payload, format="json")
+        self.assertEqual(response.status_code, 201, response.json())
+        self.assertEqual(CourseReviewReply.objects.get().content, "<p>Helpful</p>")
 
     def test_incomplete_transition_and_malformed_inputs_never_write(self):
         self.create_review()

@@ -77,7 +77,9 @@ npm run build
 | `teacher-release-20261101.tar.gz` | `e4d1e74907b0029110e03dc4a9c77139e3fc39e781f68c659bf401ea62220e30` |
 | 188 份来源的独立清单 | `abf82e2d19b6902074b9f37dabeac5ad3df3cccd2304ed79ffb0651ca47f8125` |
 | `ac0408d` 历史课程 JSON，含原有暑期学期 | `2bf379bac9368565eda3ce16d43a9f9f06aad5e57f2449a9943dff3ad78b360e` |
-| `core`、`teachers`、`courses` 中 104 个非测试 Python 文件的业务指纹 | `09ec13eb04456c7b70365195588192d80d03dfc657e5db14650692a50fe593ae` |
+| 提交 `73ec5e5` 中 `core`、`teachers`、`courses` 的 104 个非测试 Python 文件的业务指纹 | `09ec13eb04456c7b70365195588192d80d03dfc657e5db14650692a50fe593ae` |
+
+表中指纹仅用于复核当时的测试版本。图片处理和课程评价代码也参与指纹计算。更换代码后，请在目标库重新生成并审核同步计划，保留历史运行记录。
 
 若想单独比较旧 JSON 初始化，参见[后端说明](../project-consensus-backend/README.md#choose-the-catalog-initialization-path)。不要对已应用的库重复执行 `0002`。教师包内的历史代码仅用于溯源，实际命令始终在新应用的 `manage.py` 目录执行。
 

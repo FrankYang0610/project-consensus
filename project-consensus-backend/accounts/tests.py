@@ -7,8 +7,10 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import connections
 from django.test import TestCase, TransactionTestCase, override_settings
+from django.utils.http import urlsafe_base64_encode
 from rest_framework.test import APIClient
 
+from . import error_codes
 from .models import Profile
 from .services.auth_service import AuthService, RegistrationError
 from .services.password_reset_service import PasswordResetError, PasswordResetService
@@ -189,6 +191,21 @@ class AccountTests(TestCase):
         self.assertEqual(self.post("password-reset/confirm", data).status_code, 200)
         self.assertEqual(self.client.get("/api/accounts/me/").status_code, 401)
         self.assertEqual(self.post("password-reset/confirm", data).status_code, 400)
+
+    def test_reset_rejects_invalid_and_out_of_range_ids_before_user_lookup(self):
+        self.csrf()
+        data = reset_params(self.user)
+        password = "Fresh spring! 928"
+        data.update(new_password=password, new_password_confirm=password)
+        with patch.object(User.objects, "select_for_update", wraps=User.objects.select_for_update) as lookup:
+            for value in ("invalid", 2**31, -(2**31) - 1, 2**63):
+                with self.subTest(value=value):
+                    uid = urlsafe_base64_encode(str(value).encode())
+                    response = self.post("password-reset/confirm", data | {"uid": uid})
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual(response.json(), {"message": error_codes.PASSWORD_RESET_INVALID_OR_EXPIRED})
+            lookup.assert_not_called()
+        self.assertEqual(self.post("password-reset/confirm", data).status_code, 200)
 
 
 @override_settings(PASSWORD_HASHERS=HASHERS)

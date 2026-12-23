@@ -17,21 +17,28 @@ def _orientation(tiff: bytes) -> bytes:
     return clean.tobytes()
 
 
-# T.81 annex B. Only markers with a length field. Entropy-coded scans escape
-# 0xff as 0xff00 and can contain standalone restart markers (0xd0–0xd7).
-_SEGMENT = re.compile(rb"\xff[\xc0-\xcf\xda-\xfe]")
+# T.81 annex B. Match length-prefixed segments and EOI, skipping escaped
+# bytes (0xff00) and standalone restart markers (0xd0–0xd7) in scans.
+_JPEG_MARKER = re.compile(rb"\xff[\xc0-\xcf\xd9-\xfe]")
 
 
 def _jpeg(data: bytes) -> bytes:
     out = bytearray()
     start = cursor = 0
-    while marker := _SEGMENT.search(data, cursor):
+    while marker := _JPEG_MARKER.search(data, cursor):
+        kind = marker[0][1]
+        if kind == 0xD9:
+            # Motion Photos append video after the primary JPEG.
+            if not start:
+                return data[:marker.end()]
+            out.extend(data[start:marker.end()])
+            return bytes(out)
+
         (size,) = unpack_from(">H", data, marker.end())
         cursor = marker.end() + size
         if size < 2 or cursor > len(data):
             raise ValueError("Invalid JPEG segment length")
         # APP1 (Exif/XMP), APP13 (Photoshop/IPTC), COM. Keep ICC and Adobe.
-        kind = marker[0][1]
         if kind not in (0xE1, 0xED, 0xFE):
             continue
         out.extend(data[start:marker.start()])
@@ -40,10 +47,7 @@ def _jpeg(data: bytes) -> bytes:
             exif = _orientation(data[marker.end() + 2:cursor])
             if exif:
                 out.extend(b"\xff\xe1" + pack(">H", len(exif) + 2) + exif)
-    if not start:
-        return data
-    out.extend(data[start:])
-    return bytes(out)
+    raise ValueError("Missing JPEG end marker")
 
 
 def _png(data: bytes) -> bytes:

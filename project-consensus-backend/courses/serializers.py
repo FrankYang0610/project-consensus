@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+from html import unescape
 from typing import override
+
+from django.utils.html import strip_tags
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 
-from .security.html import sanitize_course_review_html, sanitize_course_text_html
+from core.utils import extract_image_srcs_from_html
 
 from .models import Course, CourseReview, CourseReviewReply, CourseVote
 from .presentation.author import course_author
+from .security.html import sanitize_course_review_html, sanitize_course_text_html
 from .services import create_course_review, create_course_review_reply, update_course_review
 from .services.course_exceptions import AlreadyReviewedError, InvalidOperationError, ServiceError
 from .services.course_get_teachers import sort_teachers_by_surname
@@ -149,6 +153,10 @@ class ReviewAttributesSerializer(serializers.Serializer):
     grading = serializers.ChoiceField(source="attr_grading", choices=Course.Grading.choices)
     gain = serializers.ChoiceField(source="attr_gain", choices=Course.Gain.choices)
 
+    def to_internal_value(self, data):
+        # source="*" merges these fields into the review. Null supplies no scores.
+        return {} if data is None else super().to_internal_value(data)
+
     def to_representation(self, instance):
         return None if instance.only_text else super().to_representation(instance)
 
@@ -156,6 +164,11 @@ class ReviewAttributesSerializer(serializers.Serializer):
 class ReviewTermSerializer(serializers.Serializer):
     year = serializers.IntegerField(source="term_year", min_value=1, max_value=9999)
     semester = serializers.ChoiceField(source="term_semester", choices=Course.Semester.choices)
+
+    def to_internal_value(self, data):
+        if data is None:
+            return {"term_year": None, "term_semester": ""}
+        return super().to_internal_value(data)
 
     def validate(self, attrs):
         # PATCH can omit the term, but must not mix a new year with the previous semester.
@@ -171,11 +184,24 @@ class ReviewTermSerializer(serializers.Serializer):
 
 class ReviewContentSerializer(serializers.ModelSerializer):
     """Bylines depend on the current viewer, never on a previous use of the model."""
+    sanitize_content = staticmethod(sanitize_course_text_html)
     id = serializers.UUIDField(read_only=True)
     author = serializers.SerializerMethodField()
     isLiked = serializers.SerializerMethodField()
     isAnonymous = serializers.BooleanField(source="is_anonymous", required=False)
     createdAt = serializers.DateTimeField(source="created_at", read_only=True)
+
+    def validate_content(self, value):
+        html = self.sanitize_content(value)
+        if not unescape(strip_tags(html)).strip() and not extract_image_srcs_from_html(html):
+            raise serializers.ValidationError("Content cannot be empty.")
+        return html
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # Older content may predate the current HTML policy.
+        data["content"] = self.sanitize_content(data["content"])
+        return data
 
     def get_author(self, obj):
         return course_author(obj, self.context["request"].user)
@@ -188,6 +214,7 @@ class ReviewContentSerializer(serializers.ModelSerializer):
 
 
 class CourseReviewSerializer(ReviewContentSerializer):
+    sanitize_content = staticmethod(sanitize_course_review_html)
     courseId = serializers.PrimaryKeyRelatedField(
         # For reads, exposes the course UUID; for writes, accepts `courseId` or uses context-provided `course`.
         queryset=Course.objects.all(),
@@ -197,11 +224,11 @@ class CourseReviewSerializer(ReviewContentSerializer):
     )
     courseSubjectCode = serializers.CharField(source="course.subject_code", read_only=True)
     courseTitle = serializers.CharField(source="course.title", read_only=True)
-    attributes = ReviewAttributesSerializer(source="*", required=False)
-    overallRating = serializers.FloatField(source="overall_rating", required=False)
+    attributes = ReviewAttributesSerializer(source="*", required=False, allow_null=True)
+    overallRating = serializers.FloatField(source="overall_rating", required=False, allow_null=True)
     likesCount = serializers.IntegerField(source="likes_count", read_only=True)
     updatedAt = serializers.DateTimeField(source="updated_at", read_only=True)
-    term = ReviewTermSerializer(source="*", required=False)
+    term = ReviewTermSerializer(source="*", required=False, allow_null=True)
     repliesCount = serializers.IntegerField(source="replies_count", read_only=True)
     isEdited = serializers.BooleanField(source="is_edited", read_only=True)
 
@@ -215,11 +242,6 @@ class CourseReviewSerializer(ReviewContentSerializer):
             "createdAt", "updatedAt", "term", "repliesCount", "isLiked",
             "isAnonymous", "onlyText", "isEdited",
         ]
-    
-    def to_representation(self, instance):
-        data = super().to_representation(instance)
-        data["content"] = sanitize_course_review_html(data["content"])
-        return data
 
     @override
     def validate(self, attrs):  # type: ignore[override]
@@ -268,11 +290,6 @@ class CourseReviewReplySerializer(ReviewContentSerializer):
             "likes", "isLiked", "replyTo", "isDeleted",
             "isAnonymous",
         ]
-    
-    def to_representation(self, instance):
-        data = super().to_representation(instance)
-        data["content"] = sanitize_course_text_html(data["content"])
-        return data
 
     @override
     def create(self, validated_data):

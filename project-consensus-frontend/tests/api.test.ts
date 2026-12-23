@@ -3,7 +3,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { apiGet, apiPost, getAPIBaseUrl, uploadImage, HttpError } from '../src/lib/api/api-utils';
 import i18next from 'i18next';
 import { accountErrors } from '../src/lib/api/error-utils';
-import { fetchCourseById, fetchCourseReviews } from '../src/lib/api/course';
+import { fetchCourseById, fetchCourseReviews, updateCourseReview } from '../src/lib/api/course';
 import { readResetLink } from '../src/lib/reset-link';
 import { fetchSiteStat } from '../src/lib/api/site-stats';
 
@@ -180,6 +180,19 @@ test('edit mode scopes reviews to this user and course and forwards cancellation
     return Response.json({ results: [] });
   };
   await fetchCourseReviews({ courseId: 'a/b', mine: true }, { signal });
+});
+
+test('review edits distinguish clearing a term from leaving it unchanged', async () => {
+  Object.assign(globalThis, { document: { cookie: 'csrftoken=current' } });
+  const bodies: unknown[] = [];
+  globalThis.fetch = async (_, init) => {
+    assert.equal(init?.method, 'PATCH');
+    bodies.push(JSON.parse(String(init.body)));
+    return Response.json({});
+  };
+  await updateCourseReview('1', { term: null });
+  await updateCourseReview('1', { onlyText: true, overallRating: null, attributes: null });
+  assert.deepEqual(bodies, [{ term: null }, { onlyText: true, overallRating: null, attributes: null }]);
 });
 
 test('Wiki server fetches resolve same-origin paths against an explicit site', () => {

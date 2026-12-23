@@ -64,9 +64,9 @@ class PasswordResetService:
     @transaction.atomic
     def confirm_reset(self, *, uid: str, token: str, session_id: str, new_password: str) -> None:
         try:
-            user_id = int(urlsafe_base64_decode(uid))
+            user_id = User._meta.pk.clean(urlsafe_base64_decode(uid), model_instance=None)
             user = User.objects.select_for_update().get(pk=user_id, is_active=True)
-        except (ValueError, OverflowError, User.DoesNotExist):
+        except (ValueError, OverflowError, ValidationError, User.DoesNotExist):
             raise PasswordResetError("invalid_or_expired") from None
 
         expected = cache.get(f"accounts:pwdreset:session:{user.pk}")

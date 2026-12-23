@@ -10,7 +10,7 @@ export function localPath(value: string): boolean {
 }
 
 const imageOrigins = new Set(
-  (process.env.NEXT_PUBLIC_ALLOWED_IMAGE_HOSTS ?? 'image.polyu.life')
+  (process.env.NEXT_PUBLIC_ALLOWED_IMAGE_HOSTS?.trim() || 'image.polyu.life')
     .split(',')
     .map(host => host.trim())
     .filter(Boolean)

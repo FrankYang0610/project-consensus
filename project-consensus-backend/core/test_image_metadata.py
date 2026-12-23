@@ -54,6 +54,19 @@ class UploadPrivacyTests(SimpleTestCase):
                     self.assertNotIn("Creator", image.info)
                 self.assertEqual(self.serialize(clean, fmt), clean)
 
+    def test_motion_photo_keeps_only_the_primary_jpeg(self):
+        photo = Image.new("RGB", (160, 96), "navy")
+        for options in ({}, {"progressive": True, "xmp": b"Motion Photo"}):
+            buffer = BytesIO()
+            # A marker inside a length-delimited profile is not the end of the image.
+            photo.save(buffer, "JPEG", icc_profile=b"profile\xff\xd9data", **options)
+            still = buffer.getvalue()
+            clean = self.serialize(still, "JPEG")
+            self.assertEqual(snapshot(clean), snapshot(still))
+            for trailer in (b"ftypmp42video", b"ftypmp42\xff\xe1\x00\x00video"):
+                with self.subTest(options=options, trailer=trailer):
+                    self.assertEqual(self.serialize(still + trailer, "JPEG"), clean)
+
     def test_animated_uploads_keep_frames_timing_transparency_and_loop(self):
         frames = [Image.new("RGBA", (128, 128), colour) for colour in ("red", "#00000000", "blue")]
         frames[1].paste("orange", (16, 16, 90, 40))
