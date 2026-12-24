@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import logging
+from django.conf import settings
 
 from django.contrib.auth import (
     authenticate,
@@ -8,20 +8,22 @@ from django.contrib.auth import (
     login as django_login,
     logout as django_logout,
 )
-from django.views.decorators.csrf import ensure_csrf_cookie
+from django.db.models import Q
+from django.middleware.csrf import get_token
+from django.views.decorators.cache import never_cache
+from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
 from rest_framework import permissions, status
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.response import Response
-from rest_framework.throttling import AnonRateThrottle
+from rest_framework.throttling import SimpleRateThrottle, UserRateThrottle
 
 from accounts import error_codes
 from accounts.models import Profile
+from .services.public_activity import public_activity_counts
 from .serializers import (
     LoginSerializer,
-    PasswordChangeSerializer,
     PasswordResetConfirmSerializer,
     PasswordResetRequestSerializer,
-    ProfileSerializer,
     PublicUserSerializer,
     RegisterSerializer,
     SendCodeSerializer,
@@ -44,7 +46,6 @@ from .services.password_change_service import (
 
 
 User = get_user_model()
-logger = logging.getLogger(__name__)
 
 # Service instances (stateless; safe to reuse per-process)
 auth_service = AuthService()
@@ -53,40 +54,48 @@ profile_service = ProfileService()
 password_change_service = PasswordChangeService()
 
 
-# Custom throttle classes for authentication endpoints
-class LoginRateThrottle(AnonRateThrottle):
-    """Rate limit for login attempts: 5 per minute per IP."""
-    scope = 'login'
+class AccountThrottle(SimpleRateThrottle):
+    """Apply per-client limits to public account endpoints, including existing sessions."""
+
+    def get_cache_key(self, request, view):
+        return self.cache_format % {"scope": self.scope, "ident": self.get_ident(request)}
 
 
-class RegisterRateThrottle(AnonRateThrottle):
-    """Rate limit for registration: 3 per hour per IP."""
-    scope = 'register'
+class LoginRateThrottle(AccountThrottle):
+    scope = "login"
 
 
-class VerificationCodeRateThrottle(AnonRateThrottle):
-    """Rate limit for sending verification code: 5 per minute per IP."""
-    scope = 'verification'
+class RegisterRateThrottle(AccountThrottle):
+    scope = "register"
 
 
-class PasswordResetRequestRateThrottle(AnonRateThrottle):
-    """Rate limit for password reset request: 50 per hour per IP."""
-    scope = 'password_reset'
+class VerificationCodeRateThrottle(AccountThrottle):
+    scope = "verification"
 
 
-class PasswordResetConfirmRateThrottle(AnonRateThrottle):
-    """Rate limit for password reset confirmation: 50 per hour per IP."""
-    scope = 'password_reset_confirm'
+class PasswordChangeRateThrottle(UserRateThrottle):
+    scope = "password_change"
+
+
+class PasswordResetRequestRateThrottle(AccountThrottle):
+    scope = "password_reset"
+
+
+class PasswordResetConfirmRateThrottle(AccountThrottle):
+    scope = "password_reset_confirm"
 
 
 @api_view(["POST"])
 @throttle_classes([VerificationCodeRateThrottle])
+@csrf_protect
 def send_verification_code(request):
     """
     Generate a verification code and store it in cache (TTL), then (in real life) send email.
 
     Body: { "email": string }
     """
+    if not settings.EMAIL_ENABLED:
+        return Response({"message": "auth.errorGeneric"}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
     serializer = SendCodeSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
     email = serializer.validated_data["email"].lower()
@@ -112,6 +121,7 @@ def send_verification_code(request):
 
 @api_view(["POST"])
 @throttle_classes([RegisterRateThrottle])
+@csrf_protect
 def register(request):
     """
     Create user + profile with username-based registration.
@@ -131,6 +141,8 @@ def register(request):
             password=data["password"],
         )
     except RegistrationError as e:
+        if e.reason == "nickname_already_taken":
+            return Response({"nickname": [error_codes.NICKNAME_ALREADY_TAKEN]}, status=status.HTTP_400_BAD_REQUEST)
         if e.reason == "username_already_taken":
             return Response(
                 {"username": ["validation.username.alreadyTaken"]},
@@ -168,20 +180,16 @@ def register(request):
 
 
 @api_view(["GET"])
+@never_cache
 @ensure_csrf_cookie
 def csrf(request):
-    """
-    Ensure a CSRF cookie is set on the client.
-
-    Django's CSRF middleware injects `Set-Cookie: csrftoken=...` here; the frontend
-    later reads that cookie and sends it back as `X-CSRFToken` on POST/PATCH/etc.
-    We don't return the header directly - only the cookie is issued.
-    """
-    return Response({"success": True})
+    """Return a masked token for clients on a different trusted subdomain."""
+    return Response({"success": True, "csrfToken": get_token(request)})
 
 
 @api_view(["POST"])
 @throttle_classes([LoginRateThrottle])
+@csrf_protect
 def login_view(request):
     """
     Username/password login supporting both username and email.
@@ -197,31 +205,23 @@ def login_view(request):
     username_or_email = serializer.validated_data["username_or_email"]
     password = serializer.validated_data["password"]
 
-    # Note:
-    # Current users have username == email
-    # New users will have username != email, and they log in with username [or] email
-    # When our platform is developed, we will require all new users to use email for login
-    # At that time, all new users will have username == email again.
-
-    # Try to authenticate with username first
-    user = authenticate(username=username_or_email, password=password)
-
-    # If username auth failed and input looks like an email, try email lookup
-    if not user and "@" in username_or_email:
+    # A legacy email-shaped username may also be the user's contact address.
+    username = username_or_email
+    if "@" in username:
         try:
-            user_by_email = User.objects.get(email=username_or_email.lower())  # see auth_service. all emails in the database are stored in lower cases
-            user = authenticate(username=user_by_email.username, password=password)
+            username = User.objects.values_list("username", flat=True).get(
+                Q(username=username) | Q(email__iexact=username)
+            )
         except User.DoesNotExist:
+            # Django performs its normal password timing work for an unknown username.
             pass
-
+        except User.MultipleObjectsReturned:
+            return Response({"message": "auth.invalidCredentials"}, status=status.HTTP_400_BAD_REQUEST)
+    user = authenticate(request=request, username=username, password=password)
     if not user:
         return Response({"message": "auth.invalidCredentials"}, status=status.HTTP_400_BAD_REQUEST)
 
-    # Check if the account is active
-    try:
-        profile = user.profile
-    except Profile.DoesNotExist:
-        profile = None
+    profile = getattr(user, "profile", None)
     if profile and not profile.is_account_active:
         return Response({
             "message": "auth.errorAccountDisabled",
@@ -234,6 +234,7 @@ def login_view(request):
 
 
 @api_view(["POST"])
+@csrf_protect
 def logout_view(request):
     django_logout(request)
     return Response({"success": True})
@@ -277,19 +278,19 @@ def update_profile(request):
 @api_view(["GET"])
 def public_user(request, user_id):
     """Get public profile information for a specific user."""
-    try:
-        user = User.objects.select_related("profile").filter(pk=user_id).first()
-        if not user:
-            return Response({"message": "User not found"}, status=status.HTTP_404_NOT_FOUND)
-
-        return Response(PublicUserSerializer(user).data)
-    except Exception as e:
-        logger.error(f"Error fetching public user {user_id}: {e}")
+    user = (
+        User.objects.select_related("profile")
+        .annotate(**public_activity_counts("pk"))
+        .filter(pk=user_id).first()
+    )
+    if not user:
         return Response({"message": "User not found"}, status=status.HTTP_404_NOT_FOUND)
+    return Response(PublicUserSerializer(user).data)
 
 
 @api_view(["POST"])
 @throttle_classes([PasswordResetRequestRateThrottle])
+@csrf_protect
 def request_password_reset(request):
     """
     Request a password reset by email.
@@ -299,21 +300,18 @@ def request_password_reset(request):
     Always returns success to prevent user enumeration.
     If the email exists, a reset link is sent.
     """
+    if not settings.EMAIL_ENABLED:
+        return Response({"message": "auth.errorGeneric"}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
     serializer = PasswordResetRequestSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
     email = serializer.validated_data["email"].lower()
 
     try:
         password_reset_service.request_reset(request=request, email=email)
-    except PasswordResetRequestError as e:
-        if e.code == "too_many_requests":
-            return Response(
-                {"message": error_codes.AUTH_TOO_MANY_ATTEMPTS},
-                status=status.HTTP_429_TOO_MANY_REQUESTS,
-            )
+    except PasswordResetRequestError:
         return Response(
-            {"message": "auth.errorGeneric"},
-            status=status.HTTP_400_BAD_REQUEST,
+            {"message": error_codes.AUTH_TOO_MANY_ATTEMPTS},
+            status=status.HTTP_429_TOO_MANY_REQUESTS,
         )
 
     # Always return success to prevent user enumeration
@@ -325,6 +323,7 @@ def request_password_reset(request):
 
 @api_view(["POST"])
 @throttle_classes([PasswordResetConfirmRateThrottle])
+@csrf_protect
 def confirm_password_reset(request):
     """
     Confirm password reset with token and set new password.
@@ -373,13 +372,14 @@ def confirm_password_reset(request):
 
 @api_view(["POST"])
 @permission_classes([permissions.IsAuthenticated])
+@throttle_classes([PasswordChangeRateThrottle])
 def change_password(request):
     """
     Allow an authenticated user to change their password by providing the
     current password and a new password.
     """
     try:
-        user = password_change_service.change_password(
+        password_change_service.change_password(
             request=request,
             data=request.data,
         )
@@ -387,12 +387,6 @@ def change_password(request):
         return Response(
             {"message": error_codes.AUTH_TOO_MANY_ATTEMPTS},
             status=status.HTTP_429_TOO_MANY_REQUESTS,
-        )
-
-    if not user:
-        return Response(
-            {"message": error_codes.AUTHENTICATION_REQUIRED},
-            status=status.HTTP_401_UNAUTHORIZED,
         )
 
     return Response({"success": True}, status=status.HTTP_200_OK)

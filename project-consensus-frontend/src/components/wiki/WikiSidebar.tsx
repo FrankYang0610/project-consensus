@@ -1,4 +1,3 @@
-import React from 'react';
 import Link from 'next/link';
 import { fetchWikiCategories } from '@/lib/api/wiki';
 import type { LanguageCode } from '@/types/wiki';
@@ -11,13 +10,13 @@ const BACK_TO_HOME_LABEL: Record<LanguageCode, string> = {
 };
 
 interface WikiSidebarProps {
-  language?: LanguageCode;
+  language: LanguageCode;
 }
 
 // Server component: left sidebar with categories
 export default async function WikiSidebar({ language }: WikiSidebarProps) {
   const categories = await fetchWikiCategories({ language });
-  const backLabel = BACK_TO_HOME_LABEL[(language ?? 'en') as LanguageCode];
+  const backLabel = BACK_TO_HOME_LABEL[language];
   return (
     <aside className="sticky top-20 p-4 border-r border-neutral-200 dark:border-neutral-800">
       <div className="mb-3">
@@ -32,13 +31,13 @@ export default async function WikiSidebar({ language }: WikiSidebarProps) {
       </div>
       <div className="mb-3 flex items-center justify-between">
         <h2 className="text-base font-semibold">Wiki</h2>
-        <Link href={`/wiki${language ? `?language=${language}` : ''}`} className="text-xs text-blue-600 hover:underline">All pages</Link>
+        <Link href={`/wiki?language=${language}`} className="text-xs text-blue-600 hover:underline">All pages</Link>
       </div>
       <ul className="space-y-1">
         {categories.map((c) => (
           <li key={c.id}>
             <Link
-              href={`/wiki?category=${encodeURIComponent(c.slug)}${language ? `&language=${language}` : ''}`}
+              href={`/wiki?category=${encodeURIComponent(c.slug)}&language=${language}`}
               className="flex items-center justify-between text-sm text-neutral-700 dark:text-neutral-300 hover:text-blue-600"
             >
               <span>{c.name}</span>
@@ -48,7 +47,7 @@ export default async function WikiSidebar({ language }: WikiSidebarProps) {
         ))}
       </ul>
       <div className="mt-4">
-        <Link href={`/wiki/categories${language ? `?language=${language}` : ''}`} className="text-xs text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200">Browse categories →</Link>
+        <Link href={`/wiki/categories?language=${language}`} className="text-xs text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200">Browse categories →</Link>
       </div>
     </aside>
   );

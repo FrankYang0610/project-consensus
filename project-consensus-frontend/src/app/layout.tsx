@@ -1,27 +1,16 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
-import Script from "next/script";
 
 import "./globals.css";
-import "ckeditor5/ckeditor5.css";
 
 import { ThemeProvider } from "@/components/ThemeProvider";
 import Watermark from "@/components/Watermark";
 import { AppProvider } from "@/contexts/AppContext";
-import { cn } from "@/lib/utils";
 import { LoginModal } from "@/components/LoginModal";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
+const site = new URL(process.env.NEXT_PUBLIC_SITE_URL || "https://www.polyu.life");
 
 export const metadata: Metadata = {
+  metadataBase: site,
   title: {
     default: "PolyU Life - 香港理工大學學生論壇與課程評價社區 | PolyU Student Forum & Course Review Community",
     template: "%s | PolyU Life",
@@ -48,7 +37,7 @@ export const metadata: Metadata = {
     type: "website",
     locale: "zh_HK",
     alternateLocale: ["en_US"],
-    url: "https://www.polyu.life",
+    url: site,
     siteName: "PolyU Life",
     title: "PolyU Life - 香港理工大學學生論壇與課程評價社區 | PolyU Student Forum & Course Review Community",
     description:
@@ -90,7 +79,7 @@ export default function RootLayout({
        * this expected difference, per Next's recommendation.
        */}
       <body
-        className={cn(geistSans.variable, geistMono.variable, "antialiased")}
+        className="antialiased"
       >
         <ThemeProvider>
           <AppProvider>

@@ -1,6 +1,4 @@
 import { stripHtmlTags } from './html-utils';
-import validator from 'validator';
-import DOMPurify from 'isomorphic-dompurify';
 
 /**
  * Get localized labels for search result types
@@ -81,132 +79,23 @@ export function stripHtml(html: string): string {
 /**
  * Validation result for search queries
  */
-export interface SearchQueryValidationResult {
-  isValid: boolean;
-  sanitizedValue?: string;
-  error?: string;
-}
+export type SearchQueryValidationResult =
+  | { isValid: true; sanitizedValue: string }
+  | { isValid: false; error: string };
 
-/**
- * Validate and sanitize search query using professional security libraries
- * Uses validator.js and DOMPurify for enterprise-grade input validation
- * 
- * @param query - Raw search query from user input
- * @returns Validation result with sanitized value or error
- */
+// The URL parameter is plain text. Never turn punctuation into HTML entities.
 export function validateSearchQuery(query: string): SearchQueryValidationResult {
-  // Basic type and empty validation using validator.js
-  if (!query || typeof query !== 'string') {
-    return {
-      isValid: false,
-      error: 'Search query cannot be empty'
-    };
+  const value = query.trim().replace(/\s+/gu, ' ');
+  if (!value) return { isValid: false, error: 'Search query cannot be empty' };
+  if (Array.from(value).length > 500) {
+    return { isValid: false, error: 'Search query cannot exceed 500 characters' };
   }
-
-  // Sanitize and validate using validator.js methods
-  let sanitized = validator.trim(query);
-  
-  if (validator.isEmpty(sanitized)) {
-    return {
-      isValid: false,
-      error: 'Search query cannot be empty'
-    };
+  if (!/[\p{L}\p{N}]/u.test(value)) {
+    return { isValid: false, error: 'Search query must contain letters or numbers' };
   }
-
-  // Length validation using validator.js
-  const MAX_QUERY_LENGTH = 500;
-  if (!validator.isLength(sanitized, { min: 1, max: MAX_QUERY_LENGTH })) {
-    return {
-      isValid: false,
-      error: `Search query must be between 1 and ${MAX_QUERY_LENGTH} characters`
-    };
-  }
-
-  // Advanced HTML sanitization using DOMPurify
-  // For search queries, we want plain text only - no HTML allowed
-  sanitized = DOMPurify.sanitize(sanitized, {
-    ALLOWED_TAGS: [],       // No HTML tags allowed in search queries
-    ALLOWED_ATTR: [],       // No attributes allowed
-    KEEP_CONTENT: true,     // Keep text content, remove tags
-    FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed'],
-    FORBID_ATTR: ['onclick', 'onload', 'onerror', 'onmouseover'],
-  });
-
-  // Remove control characters using validator.js
-  sanitized = validator.stripLow(sanitized, true); // Newlines will be normalized for search
-  // Normalize newlines to spaces for better search experience
-  sanitized = sanitized.replace(/[\r\n]+/g, ' ');
-
-  // Additional security: check for suspicious content using validator.js
-  // Note: These are search-specific validations beyond basic HTML sanitization
-  const suspiciousPatterns = [
-    'javascript:',
-    'vbscript:',
-    'data:text/html',
-    'data:application/',
-    '<script',
-    '</script>',
-    'eval(',
-    'Function(',
-    'setTimeout(',
-    'setInterval(',
-  ];
-
-  const queryLower = sanitized.toLowerCase();
-  for (const pattern of suspiciousPatterns) {
-    if (queryLower.includes(pattern)) {
-      return {
-        isValid: false,
-        error: 'Search query contains potentially harmful content'
-      };
-    }
-  }
-
-  // Final cleanup and validation
-  sanitized = validator.trim(sanitized);
-  
-  if (validator.isEmpty(sanitized)) {
-    return {
-      isValid: false,
-      error: 'Search query invalid after security processing'
-    };
-  }
-
-  // Additional validation: check for excessively repeated characters (potential DoS)
-  // Using efficient linear-time check instead of expensive regex with backreferences
-  const MAX_CONSECUTIVE_CHARS = 50;
-  let consecutiveCount = 1;
-  for (let i = 1; i < sanitized.length; i++) {
-    if (sanitized[i] === sanitized[i - 1]) {
-      consecutiveCount++;
-      if (consecutiveCount > MAX_CONSECUTIVE_CHARS) {
-        return {
-          isValid: false,
-          error: 'Search query contains excessive repeated characters'
-        };
-      }
-    } else {
-      consecutiveCount = 1;
-    }
-  }
-
-  // Validate that the query doesn't consist entirely of special characters
-  if (validator.matches(sanitized, /^[^\w\s\u4e00-\u9fff]+$/)) {
-    return {
-      isValid: false,
-      error: 'Search query must contain alphanumeric characters'
-    };
-  }
-
-  return {
-    isValid: true,
-    sanitizedValue: sanitized
-  };
+  return { isValid: true, sanitizedValue: value };
 }
 
-/**
- * Represents a text part that can be highlighted or normal
- */
 export interface TextPart {
   text: string;
   isHighlighted: boolean;

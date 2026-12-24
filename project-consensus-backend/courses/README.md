@@ -7,7 +7,7 @@ This module strictly aligns with frontend `src/types/course.ts` and `CourseDetai
 This module provides a complete course evaluation system, including:
 
 - **Course Information Management**: Basic course info, terms, instructors, rating and attribute aggregations
-- **Course Review System**: Supports rating reviews (0-10 score + four dimensions) and text-only reviews, with anonymous posting
+- **Course Review System** supports ratings from 1 to 10 with four dimensions, text-only reviews and anonymous posting.
 - **Review Reply System**: Single-level reply structure, supports @mention user replies
 - **Like and Vote**: Review/reply likes (idempotent operations), course recommend/not-recommend voting
 - **Advanced Filtering and Sorting**: Multi-dimensional filtering (rating range, term, department, course category, level, etc.), multiple sorting options
@@ -77,7 +77,7 @@ This module provides a complete course evaluation system, including:
 - `CourseReview`
 
   - Aligns with frontend `CourseReview`: overall rating, content, likes count, term (year/semester), replies count, anonymous/text-only flags
-  - Text field: `content` is `TextField`, stores HTML string output from frontend editor (Note: current stage doesn't sanitize HTML on server side; frontend display side limits/sanitizes; server-side whitelist sanitization will be added later)
+  - `content` stores sanitized HTML from the review editor.
 
 - `CourseReviewReply`
 
@@ -104,10 +104,9 @@ This module provides a complete course evaluation system, including:
     - `attributes.difficulty|workload|grading|gain` → `attr_difficulty|attr_workload|attr_grading|attr_gain`
     - `term.year|term.semester` → `term_year|term_semester`
     - `isAnonymous` → `is_anonymous`, `onlyText` → `only_text`, `content` → `content`
-  - Validation (when onlyText=false):
-    - `overallRating` required, range 0–10 (range enforcement by frontend/business logic; serializer checks existence and type)
-    - `attributes` four dimensions (difficulty/workload/grading/gain) all required and must be strings
-    - `term` optional; if provided, `year` must be integer, `semester ∈ {spring, summer, fall}`
+  - Creating a rated review or switching to `onlyText=false` requires a score from 1 to 10 and all four attributes. An existing rated review accepts partial edits.
+  - A null `overallRating` or `attributes` supplies no rating data. It leaves existing ratings unchanged on PATCH. Set `onlyText=true` to stop contributing to the average.
+  - Both review modes accept an optional `term`. Supply a year from 1 to 9999 and a semester of `spring`, `summer` or `fall` together. On PATCH, omit `term` to keep it or send `{"term": null}` to clear it. This leaves the course's own terms unchanged.
   - Anonymous display: Hides identity except from author (` author.name = Anonymous`)
 
 - `CourseReviewReplySerializer`
@@ -255,10 +254,7 @@ About `level`:
 - Frontend needs each item in `teachers[]` to include `id` and `name`, `avatarUrl` optional
 - `otherTeacherCourses` is computed field; recommend creating separate `Course` records for same `subjectCode` with different instructors
 - `credits` stored as string, convenient for compatibility with "3.0" or "TBD" display
-- Review content (`content`) currently stored as-is (HTML string), frontend reply rendering does strict whitelist sanitization; server-side sanitization will be introduced later for enhanced security
-  - `userVote` (only returned in course "detail" when logged in; not returned in course "list"): current user's vote state for this course (`recommend` | `notRecommend` | `null`)
-    - To avoid N+1 queries, only annotated via subquery `_user_vote` in detail retrieval (`CourseViewSet.get_queryset`) for serializer
-    - Detail falls back to single record query if not annotated; list doesn't include this field to reduce load
+- Course detail responses include `userVote` (`recommend` | `notRecommend` | `null`). List responses omit it.
 
 ## Auxiliary Metadata (Department List)
 
@@ -269,33 +265,57 @@ About `level`:
     { "departments": ["Computer Science", "Mathematics", "Physics"] }
     ```
 
-## Data Seeding
+## Incremental Course Synchronization
 
-Provides management command for convenient batch generation of courses, reviews, and reply data in local/test environments:
+Course catalog updates are imported manually with `sync_courses`. The command reads the cumulative catalog from `database/courses/courses.json` by default, but processes only the requested term. It validates the source checksum and term record count before resolving teachers or planning course changes.
 
-- Management command: `seed_courses`
+Always deploy the updated database submodule and importer before running a production synchronization. Do not add this command to migrations, build commands, or Railway pre-deploy commands.
 
-  - Path: `courses/management/commands/seed_courses.py`
-  - Functions:
-    - Ensures at least N users, M teachers exist (for attaching authors and instructors)
-    - Generates specified number of courses (default 500)
-    - Generates course reviews (default 5000) and review replies (default 1000)
-    - Auto writes back course rating aggregates (average score, review count) and each review's reply count
-  - Usage examples:
-    - `python manage.py seed_courses` (defaults 500/5000/1000)
-    - `python manage.py seed_courses --courses 200 --reviews 1500 --replies 300 --seed 42`
-    - `python manage.py seed_courses --purge` (clears existing courses/reviews/replies before seeding)
+### Dry-run
 
-- Convenience script: `scripts/seed_courses.sh`
-  - Supports environment variables: `COURSES_COUNT`, `REVIEWS_COUNT`, `REPLIES_COUNT`, `SEED`
-  - Example: `COURSES_COUNT=300 REVIEWS_COUNT=3000 REPLIES_COUNT=600 ./scripts/seed_courses.sh --purge`
+Dry-run is the default mode and performs no database writes. Supply the full-file SHA-256 and the number of source records for the requested term:
 
-Generation rules summary:
+```bash
+python manage.py sync_courses \
+  --term 20253 \
+  --expected-sha256 0eb741b3d4508a603d1faf23b31ab15b172d2fb69fd930ce956fcddd4932f387 \
+  --expected-records 1032 \
+  --dry-run \
+  --json
+```
 
-- Courses: randomly generated `subjectCode` by department (20% chance to reuse same course code to simulate different sections with different instructors), with several historical terms, course metadata, and instructors (1-2)
-- Reviews: `onlyText` ~12%, `isAnonymous` ~15%; rest have 0-10 overall rating and four dimensions (difficulty, workload, grading, gain), with randomly generated HTML content and term info; like count 0-25 random value
-- Replies: randomly picks reviews to generate 1000 single-level replies, with optional `replyToUser`, like count 0-10 random value
-- Aggregation: after completion, recalculates course `rating.score` (1 decimal place) and `rating.reviewsCount` based on "non-text-only reviews"; writes back `repliesCount` for each review
+Review the report before applying it, especially:
+
+- fuzzy and ambiguous teacher matches;
+- teachers proposed for creation;
+- course create, update, and unchanged counts;
+- field-level changes;
+- duplicate course collisions and validation errors;
+- confirmation that protected course fields have no planned changes.
+
+The 20253 source maps to `2026/summer`. It contains 1,032 selected records, 1,006 canonical unique records, and 26 exact duplicates. Future imports must use their own term, checksum, and expected record count.
+
+### Apply
+
+Create or confirm a fresh database snapshot immediately before applying. Pass the exact counts from the reviewed dry-run; the command aborts if the database-dependent plan has changed:
+
+```bash
+python manage.py sync_courses \
+  --term 20253 \
+  --expected-sha256 0eb741b3d4508a603d1faf23b31ab15b172d2fb69fd930ce956fcddd4932f387 \
+  --expected-records 1032 \
+  --expect-course-created <dry-run-count> \
+  --expect-course-updated <dry-run-count> \
+  --expect-teacher-created <dry-run-count> \
+  --apply \
+  --json
+```
+
+Apply runs inside one database transaction protected by a PostgreSQL advisory lock. Existing reviews, votes, aggregate counters, summaries, curriculum, URLs, and rating attributes are not catalog-owned and are never updated by the importer. Missing source records do not delete production courses.
+
+Save the JSON report with the deployment records. After apply, rerun dry-run with the same source metadata and require zero course creates, course updates, teacher creates, collisions, and errors. Then spot-check new and existing course pages, teacher associations, search, reviews, and voting.
+
+For later terms, update the database submodule, calculate the new source checksum and requested-term count, deploy, dry-run, review, snapshot, apply, and verify the zero-change rerun. No new Django migration is required while the source schema, term encoding, teacher extraction, and course identity rules remain unchanged.
 
 ---
 
@@ -321,26 +341,9 @@ with transaction.atomic():
 
 ### 2. HTML Content Security (XSS Protection)
 
-Uses **read + write double protection** strategy:
+The [serializers](serializers.py) apply the [HTML policy](../core/rich_text.py) before passing validated content to the write services. A review needs text or an image with an allowed HTTPS source. Replies strip images and require text. Empty markup and whitespace return HTTP 400 without changing the review or reply counts.
 
-- **Write-time sanitization**: `create()`/`update()` methods call `bleach.clean()` to sanitize HTML
-- **Read-time sanitization**: `to_representation()` sanitizes again, defending against unsafe content already in database
-- **Whitelist strategy**: Only allows basic formatting tags (p/h1-h3/ul/ol/li/strong/em/code/pre/blockquote/table), forbids dangerous tags like script/iframe/style
-
-```python
-ALLOWED_TAGS = [
-    'p', 'h1', 'h2', 'h3', 'ul', 'ol', 'li', 'br',
-    'strong', 'em', 'code', 'pre', 'blockquote',
-    'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th',
-]
-ALLOWED_ATTRS = {
-    'td': ['colspan', 'rowspan', 'align'],
-    'th': ['colspan', 'rowspan', 'align'],
-    'code': ['class'],  # Support syntax highlighting
-    'pre': ['class'],
-    'ol': ['start'],
-}
-```
+The serializers also clean HTML on read so older records follow the same display policy.
 
 ### 3. Performance Optimization
 
@@ -365,7 +368,7 @@ if self.action == "retrieve":
 
 - **Rating review vs text-only review**:
 
-  - `onlyText=false`: must provide `overallRating` (0-10) and four dimension attributes (difficulty/workload/grading/gain)
+  - `onlyText=false` requires an overall rating from 1 to 10 and four dimensions (difficulty, workload, grading and gain).
   - `onlyText=true`: skip rating validation, `overall_rating` auto set to 0, doesn't participate in course average calculation
 
 - **Anonymous Protection**:
@@ -459,13 +462,7 @@ setReviews((prev) => prev.map((r) => (r.id === reviewId ? updatedReview : r)));
    python manage.py migrate
    ```
 
-3. Generate test data (optional):
-
-   ```bash
-   python manage.py seed_courses --courses 100 --reviews 500 --replies 200
-   ```
-
-4. Start development server:
+3. Start development server:
    ```bash
    python manage.py runserver
    ```

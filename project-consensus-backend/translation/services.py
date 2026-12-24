@@ -5,7 +5,7 @@ import logging
 
 from django.conf import settings
 from django.core.cache import cache
-from openai import OpenAI
+from openai import APIError, OpenAI
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +37,11 @@ class Translator:
     @classmethod
     def _get_client(cls) -> OpenAI:
         if cls._client is None:
+            if not settings.TRANSLATION_API_KEY:
+                raise TranslationError("Translation provider not configured")
             cls._client = OpenAI(
+                timeout=settings.TRANSLATION_TIMEOUT_SECONDS,
+                max_retries=0,
                 api_key=settings.TRANSLATION_API_KEY,
                 base_url=settings.TRANSLATION_API_BASE,
             )
@@ -45,7 +49,7 @@ class Translator:
 
     @staticmethod
     def _cache_key(content: str, target_language: str) -> str:
-        raw = f"{content}:{target_language}"
+        raw = f"{settings.TRANSLATION_MODEL}:{target_language}:{content}"
         digest = hashlib.sha256(raw.encode()).hexdigest()
         return f"translation:{digest}"
 
@@ -86,10 +90,12 @@ class Translator:
                 ],
                 temperature=0.1,
             )
-            translated = response.choices[0].message.content.strip()
-        except Exception as e:
-            logger.exception("Translation API error: %s", e)
-            raise TranslationError("Translation service unavailable") from e
+        except APIError as exc:
+            logger.warning("Translation provider failure (%s)", type(exc).__name__)
+            raise TranslationError("Translation service unavailable") from None
 
+        if not response.choices or not response.choices[0].message.content:
+            raise TranslationError("Translation provider returned no result")
+        translated = response.choices[0].message.content.strip()
         cache.set(key, translated, CACHE_TTL)
         return translated

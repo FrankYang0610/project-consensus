@@ -1,56 +1,40 @@
-## Course Reviews & Replies
+# Course reviews and replies
 
-This document describes the initial behavior for course reviews and replies.
+The [review serializer](../project-consensus-backend/courses/serializers.py)
+and [validation rules](../project-consensus-backend/courses/validators.py)
+define the write contract. Course offerings and review terms have different
+lifetimes. A directory sync never assigns a new term to an existing review.
 
-### Data model
-- Review: `id`, `courseId`, `author`, `overallRating`, `attributes`, `content` (HTML), `isAnonymous`, `onlyText`, `likesCount`, `isDeleted`, `isEdited`, `createdAt`, `updatedAt`, `term`, `repliesCount`
-- Reply: `id`, `reviewId`, `author`, `content` (HTML), `createdAt`, `likes`, `isDeleted`, `replyToUser` (optional)
+## Reviews
 
-### Create
-- Review: authenticated users can create; HTML is sanitized. When onlyText=true, rating/attributes are omitted and overallRating is saved as 0. One review per user per course.
-- Reply: authenticated users can create; review must exist; HTML is sanitized.
+- Create with `POST /api/courses/{courseId}/reviews/`. The course in the URL determines the target. Each account can review a given course once. A different teacher set can identify a different course with the same subject code.
+- Read with `GET /api/reviews/` or `GET /api/reviews/{id}/`. Only the author can edit or delete through this API. A review cannot move to a different course.
+- Supply `term` as a complete `{year, semester}` pair. Valid semester names are `spring`, `summer` and `fall`. Omit the field to preserve the saved term on PATCH. A legacy review may have no term.
+- For `onlyText: true`, omit `overallRating` and `attributes`. Text-only reviews do not count toward ratings. Entering this mode sets the stored score to zero.
+- Creating a rated review or switching to rated mode requires a score from 1 to 10 and all four attributes. When the saved mode changes concurrently, reload the review before retrying.
+- Deleting a review removes the associated replies and likes, updates the deletion count and recomputes course and teacher aggregates.
 
-### Update
-- Review: author can update. When updated, `isEdited` becomes true. If onlyText=true, numeric rating is not updated.
-- Reply: editing is not allowed.
+## Replies and likes
 
-### Delete
-- Review: author can hard-delete. Behavior: remove the review row; all related replies/likes are deleted via DB CASCADE; recompute the course/teacher aggregates; increment the `Course.deleted_reviews_count` counter.
-- Reply: author can soft-delete. Behavior: set `isDeleted=true`, clear `content`, keep the row; the parent review's `repliesCount` is recomputed.
+Read replies with `GET /api/replies/?review={id}`. For a reply link,
+`GET /api/replies/find-review/?replyId={id}` resolves its visible parent.
+Replies belong to a single review. Reply editing returns 405. An author
+can delete a reply. The server keeps its row, clears its content, updates
+the reply count and excludes it from reply queries.
 
-### Toggle Like
-- **Toggle Like**: `POST /api/reviews/{id}/toggle_like/` or `POST /api/replies/{id}/toggle_like/` - Smart toggle: if not liked, creates like; if already liked, removes like. Returns updated object with current `isLiked` and `likesCount`.
+A signed-in viewer can request `POST /api/reviews/{id}/toggle_like/` or
+`POST /api/replies/{id}/toggle_like/`. Use the returned `isLiked` and
+`likesCount` fields. A second toggle reverses the action. Refresh the
+current state after an uncertain network result.
 
-#### Toggle Like Benefits:
-- **Frontend UI**: Single button that toggles between "like" and "unlike" states without tracking the current state client-side.
-- **Simplified Logic**: Avoids the need to check `isLiked` before deciding whether to call `like` or `unlike`.
-- **Consistent UX**: Provides predictable behavior regardless of the current like state.
-- **Reduced API Surface**: Only one endpoint needed instead of separate like/unlike endpoints.
+## Visibility
 
-#### Notification Behavior:
-- Like operations (including toggle that results in a like) send notifications to the content author (excluding self-notifications).
-- Unlike operations (including toggle that results in an unlike) do not send notifications.
+The course review privacy preference applies to the review and its thread.
+Public search excludes hidden reviews. An anonymous byline for another
+viewer has an empty ID, the name `Anonymous` and a null `avatarUrl`.
+Use `isAnonymous` for the display label. A user's own activity can include
+their hidden and anonymous items.
 
-### Cascading behavior and operations on deleted content
-- When a review is deleted, all of its replies are removed entirely.
-- Soft-deleted replies remain as placeholders in the UI (content cleared, `isDeleted=true`).
-
-### Notifications & navigation
-- Notifications are decoupled from course review tables (no FKs) and store `content_preview`/`referenced_content_preview` snapshots plus `metadata`.
-- Deleting a review or any reply does NOT delete notifications.
-- Clicking a notification that targets a deleted review or reply should show a clear message that the item no longer exists.
-
-## Edit & Delete Logic Summary
-
-| Type | Edit Permission | Edit Method | Delete Permission | Delete Method | Special Handling |
-|------|----------------|-------------|------------------|---------------|------------------|
-| Course Review | Author/Admin | Allowed | Author/Admin | Hard Delete | Recompute rating aggregates |
-| Course Review Reply | None | Forbidden | Author/Admin | Soft Delete | Recompute reply count |
-
-#### Key Design Principles:
-1. **Permission Control**: All edit/delete operations require user permission validation
-2. **Transaction Safety**: All write operations are executed within transactions
-3. **Data Consistency**: Related aggregate data is updated after delete/modify operations
-4. **User Experience**: Soft delete preserves structure, hard delete completely cleans up
-5. **Notification System**: Delete operations do not affect already sent notifications
-
+Notification rows may outlive the referenced object. The notification API
+checks current visibility and removes previews and link metadata for
+unavailable targets. Moderation through Django admin uses separate permissions.

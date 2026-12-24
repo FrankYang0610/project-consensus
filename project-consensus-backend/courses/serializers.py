@@ -1,27 +1,22 @@
 from __future__ import annotations
 
-from django.contrib.auth import get_user_model
+from html import unescape
 from typing import override
+
+from django.utils.html import strip_tags
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 
-from accounts.models import Profile
+from core.utils import extract_image_srcs_from_html
 
-from .models import Course, CourseReview, CourseReviewReply, CourseReviewLike, CourseReviewReplyLike, CourseVote
-from .presentation.author import get_course_review_author_display, get_course_review_reply_author_display
+from .models import Course, CourseReview, CourseReviewReply, CourseVote
+from .presentation.author import course_author
+from .security.html import sanitize_course_review_html, sanitize_course_text_html
 from .services import create_course_review, create_course_review_reply, update_course_review
-from .services.course_exceptions import AlreadyReviewedError, ServiceError, NotFoundError
+from .services.course_exceptions import AlreadyReviewedError, InvalidOperationError, ServiceError
 from .services.course_get_teachers import sort_teachers_by_surname
 from .services.course_get_other_teacher_courses import get_other_teacher_courses_for_course
-from .validators import (
-    validate_curriculum_structure,
-    validate_course_review_creation,
-    validate_course_review_update,
-    validate_course_review_reply_creation,
-)
-
-
-User = get_user_model()
+from .validators import validate_curriculum_structure, validate_course_review
 
 
 class CourseSerializer(serializers.ModelSerializer):
@@ -152,16 +147,74 @@ class CourseSerializer(serializers.ModelSerializer):
         return bool(has_review_map.get(obj.course_id, False))
 
 
-class CourseReviewSerializer(serializers.ModelSerializer):
-    """
-    Serializer aligning with the frontend CourseReview type (camelCase).
-    
-    Context keys expected:
-        - authorByReviewId: dict[UUID, dict] - Precomputed author display data by review ID
-    """
+class ReviewAttributesSerializer(serializers.Serializer):
+    difficulty = serializers.ChoiceField(source="attr_difficulty", choices=Course.Difficulty.choices)
+    workload = serializers.ChoiceField(source="attr_workload", choices=Course.Workload.choices)
+    grading = serializers.ChoiceField(source="attr_grading", choices=Course.Grading.choices)
+    gain = serializers.ChoiceField(source="attr_gain", choices=Course.Gain.choices)
 
-    # fields contains both writable review content (courseId, ratings, content, term, anonymity flags) and read-only metadata. 
+    def to_internal_value(self, data):
+        # source="*" merges these fields into the review. Null supplies no scores.
+        return {} if data is None else super().to_internal_value(data)
+
+    def to_representation(self, instance):
+        return None if instance.only_text else super().to_representation(instance)
+
+
+class ReviewTermSerializer(serializers.Serializer):
+    year = serializers.IntegerField(source="term_year", min_value=1, max_value=9999)
+    semester = serializers.ChoiceField(source="term_semester", choices=Course.Semester.choices)
+
+    def to_internal_value(self, data):
+        if data is None:
+            return {"term_year": None, "term_semester": ""}
+        return super().to_internal_value(data)
+
+    def validate(self, attrs):
+        # PATCH can omit the term, but must not mix a new year with the previous semester.
+        if not {"term_year", "term_semester"}.issubset(attrs):
+            raise serializers.ValidationError("supply both year and semester")
+        return attrs
+
+    def to_representation(self, instance):
+        if not instance.term_year or not instance.term_semester:
+            return None
+        return super().to_representation(instance)
+
+
+class ReviewContentSerializer(serializers.ModelSerializer):
+    """Bylines depend on the current viewer, never on a previous use of the model."""
+    sanitize_content = staticmethod(sanitize_course_text_html)
     id = serializers.UUIDField(read_only=True)
+    author = serializers.SerializerMethodField()
+    isLiked = serializers.SerializerMethodField()
+    isAnonymous = serializers.BooleanField(source="is_anonymous", required=False)
+    createdAt = serializers.DateTimeField(source="created_at", read_only=True)
+
+    def validate_content(self, value):
+        html = self.sanitize_content(value)
+        if not unescape(strip_tags(html)).strip() and not extract_image_srcs_from_html(html):
+            raise serializers.ValidationError("Content cannot be empty.")
+        return html
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # Older content may predate the current HTML policy.
+        data["content"] = self.sanitize_content(data["content"])
+        return data
+
+    def get_author(self, obj):
+        return course_author(obj, self.context["request"].user)
+
+    def get_isLiked(self, obj) -> bool:
+        if hasattr(obj, "is_liked"):
+            return obj.is_liked
+        user = self.context["request"].user
+        return user.is_authenticated and obj.likes.filter(user=user).exists()
+
+
+class CourseReviewSerializer(ReviewContentSerializer):
+    sanitize_content = staticmethod(sanitize_course_review_html)
     courseId = serializers.PrimaryKeyRelatedField(
         # For reads, exposes the course UUID; for writes, accepts `courseId` or uses context-provided `course`.
         queryset=Course.objects.all(),
@@ -171,18 +224,14 @@ class CourseReviewSerializer(serializers.ModelSerializer):
     )
     courseSubjectCode = serializers.CharField(source="course.subject_code", read_only=True)
     courseTitle = serializers.CharField(source="course.title", read_only=True)
-    author = serializers.SerializerMethodField()
-    attributes = serializers.SerializerMethodField()
-    overallRating = serializers.FloatField(source="overall_rating", required=False)
+    attributes = ReviewAttributesSerializer(source="*", required=False, allow_null=True)
+    overallRating = serializers.FloatField(source="overall_rating", required=False, allow_null=True)
     likesCount = serializers.IntegerField(source="likes_count", read_only=True)
-    createdAt = serializers.DateTimeField(source="created_at", read_only=True)
     updatedAt = serializers.DateTimeField(source="updated_at", read_only=True)
-    term = serializers.SerializerMethodField()
+    term = ReviewTermSerializer(source="*", required=False, allow_null=True)
     repliesCount = serializers.IntegerField(source="replies_count", read_only=True)
     isEdited = serializers.BooleanField(source="is_edited", read_only=True)
-    isLiked = serializers.SerializerMethodField()
 
-    isAnonymous = serializers.BooleanField(source="is_anonymous", required=False)
     onlyText = serializers.BooleanField(source="only_text", required=False)
 
     class Meta:
@@ -193,166 +242,46 @@ class CourseReviewSerializer(serializers.ModelSerializer):
             "createdAt", "updatedAt", "term", "repliesCount", "isLiked",
             "isAnonymous", "onlyText", "isEdited",
         ]
-    
-    def get_author(self, obj: CourseReview) -> dict:
-        """
-        Resolve the author payload for a review.
 
-        Uses the shared presentation-layer helper `get_course_review_author_display`
-        so that anonymous review rules are applied consistently across all endpoints.
-        """
-        # Priority 1: Check annotated/precomputed data (most efficient, optional)
-        annotated = getattr(obj, "_author_display", None)
-        if annotated is not None:
-            return annotated
-        
-        # Priority 2: Check context mapping (batch precomputed, optional)
-        author_map = self.context.get("authorByReviewId") or {}
-        mapped = author_map.get(obj.id)
-        if mapped is not None:
-            return mapped
-        
-        # Priority 3: Compute based on current request user and review flags
-        request = self.context.get("request")
-        request_user = request.user if request is not None else None
-        return get_course_review_author_display(obj, request_user)
-
-    def get_attributes(self, obj: CourseReview) -> dict | None:
-        # Return None for text-only reviews to avoid showing meaningless default values
-        if obj.only_text:
-            return None
-
-        return {
-            "difficulty": obj.attr_difficulty,
-            "workload": obj.attr_workload,
-            "grading": obj.attr_grading,
-            "gain": obj.attr_gain,
-        }
-
-    def get_term(self, obj: CourseReview):
-        if obj.term_year and obj.term_semester:
-            return {"year": obj.term_year, "semester": obj.term_semester}
-        return None
-
-    def get_isLiked(self, obj: CourseReview) -> bool:
-        request = self.context.get("request")
-        user = request.user if request is not None else None
-        if not user or not user.is_authenticated:
-            return False
-        
-        # Priority 1: Check annotated data (most efficient)
-        annotated = getattr(obj, "is_liked", None)
-        if annotated is not None:
-            return bool(annotated)
-        
-        # Priority 2: Fallback to database query (least efficient)
-        return obj.likes.filter(user=user).exists()
-    
     @override
     def validate(self, attrs):  # type: ignore[override]
-        # Validate course review data for creation or update.
-
-        initial_data = getattr(self, "initial_data", {}) or {}
-
-        # Update existing review
         if self.instance is not None:
-            return validate_course_review_update(attrs, initial_data, self.instance)
+            if attrs.pop("course", self.instance.course) != self.instance.course:
+                raise serializers.ValidationError({"courseId": "cannot change the reviewed course"})
+        else:
+            course = self.context.get("course")
+            if course is not None:
+                if attrs.get("course", course) != course:
+                    raise serializers.ValidationError({"courseId": "does not match the requested course"})
+                attrs["course"] = course
+            if "course" not in attrs:
+                raise serializers.ValidationError({"courseId": "required"})
+        return validate_course_review(attrs, self.instance)
 
-        # Creation path: ensure we have a `course` in attrs.
-        course = attrs.get("course")
-        if course is None:
-            context_course = self.context.get("course")
-            if context_course is not None:
-                attrs["course"] = context_course
-                course = context_course
-
-        if course is None:
-            raw_course_id = initial_data.get("courseId")
-            if raw_course_id:
-                try:
-                    course = Course.objects.get(course_id=raw_course_id)
-                    attrs["course"] = course
-                except Course.DoesNotExist:
-                    raise serializers.ValidationError({"courseId": "invalid course courseId"})
-
-        if course is None:
-            # At this point we still don't have course information. Treat as validation error.
-            raise serializers.ValidationError({"courseId": "required"})
-        
-        return validate_course_review_creation(attrs, initial_data)
-    
-    @override
-    def create(self, validated_data):  # type: ignore[override]
-        # Note: The authenticated user is taken from serializer context (request.user).
-
-        # Drop any author passed via serializer.save(author=...)
-        validated_data.pop("author", None)
-
-        request = self.context.get("request")
-        user = request.user if request is not None else None
-        course = validated_data.pop("course", None)
-
-        if not user or not user.is_authenticated:
-            raise serializers.ValidationError({"detail": "Authentication required"})
-        if course is None:
-            raise serializers.ValidationError({"courseId": "required"})
-
+    def create(self, validated_data):
         try:
             return create_course_review(
-                user=user,
-                course=course,
-                payload=validated_data,
+                user=self.context["request"].user, course=validated_data.pop("course"), payload=validated_data
             )
-        except AlreadyReviewedError:
-            raise serializers.ValidationError(
-                {
-                    "detail": "You have already reviewed this course.",
-                    "code": "already_reviewed",
-                }
-            )
-    
-    @override
-    def update(self, instance: CourseReview, validated_data):  # type: ignore[override]
-        request = self.context.get("request")
-        user = request.user if request is not None else None
+        except AlreadyReviewedError as exc:
+            raise serializers.ValidationError({
+                "detail": "You have already reviewed this course.", "code": "already_reviewed",
+            }) from exc
 
-        if not user or not user.is_authenticated:
-            raise serializers.ValidationError({"detail": "Authentication required"})
-
+    def update(self, instance, validated_data):
         try:
-            return update_course_review(user=user, review=instance, payload=validated_data)
-        except PermissionError as e:
-            # Map domain-level permission failures to DRF's permission exception
-            # so the standard exception handler returns HTTP 403.
-            raise PermissionDenied(detail=str(e))
+            return update_course_review(user=self.context["request"].user, review=instance, payload=validated_data)
+        except InvalidOperationError as exc:
+            raise serializers.ValidationError({"onlyText": str(exc)}) from exc
+        except PermissionError as exc:
+            raise PermissionDenied(detail=str(exc)) from exc
 
 
-class CourseReviewReplySerializer(serializers.ModelSerializer):
-    """
-    Serializer aligning with the frontend CourseReviewReply type (camelCase).
-    
-    Context keys expected:
-        - authorByReplyId: dict[UUID, dict] - Precomputed author display data by reply ID
-    """
-
-    # reviewId/content/replyTo/isAnonymous are writable for creating replies; everything else is read-only metadata.
-    id = serializers.UUIDField(read_only=True)
-    reviewId = serializers.PrimaryKeyRelatedField(
-        queryset=CourseReview.objects.all(),
-        source="review",
-        required=False,
-        error_messages={
-            "required": "required",
-            "does_not_exist": "invalid",
-        },
-    )
-    author = serializers.SerializerMethodField()
+class CourseReviewReplySerializer(ReviewContentSerializer):
+    reviewId = serializers.UUIDField(source="review_id")
     replyTo = serializers.UUIDField(source="reply_to_id", allow_null=True, required=False)
-    createdAt = serializers.DateTimeField(source="created_at", read_only=True)
     likes = serializers.IntegerField(source="likes_count", read_only=True)
-    isLiked = serializers.SerializerMethodField()
     isDeleted = serializers.BooleanField(source="is_deleted", read_only=True)
-    isAnonymous = serializers.BooleanField(source="is_anonymous", required=False, default=False)
 
     class Meta:
         model = CourseReviewReply
@@ -361,115 +290,18 @@ class CourseReviewReplySerializer(serializers.ModelSerializer):
             "likes", "isLiked", "replyTo", "isDeleted",
             "isAnonymous",
         ]
-    
-    def get_author(self, obj: CourseReviewReply) -> dict:
-        """
-        Resolve the author payload for a course review reply.
 
-        Uses the shared presentation-layer helper `get_course_review_reply_author_display`
-        so that anonymous reply rules are applied consistently across all endpoints.
-        """
-        # Priority 1: Check annotated/precomputed data (most efficient, optional)
-        annotated = getattr(obj, "_author_display", None)
-        if annotated is not None:
-            return annotated
-        
-        # Priority 2: Check context mapping (batch precomputed, optional)
-        author_map = self.context.get("authorByReplyId") or {}
-        mapped = author_map.get(obj.id)
-        if mapped is not None:
-            return mapped
-        
-        # Priority 3: Compute based on current request user and reply flags
-        request = self.context.get("request")
-        request_user = request.user if request is not None else None
-        return get_course_review_reply_author_display(obj, request_user)
-
-    def get_isLiked(self, obj: CourseReviewReply) -> bool:
-        request = self.context.get("request")
-
-        user = request.user if request is not None else None
-        if not user or not user.is_authenticated:
-            return False
-        
-        # Priority 1: Check annotated data (most efficient)
-        annotated = getattr(obj, "is_liked", None)
-        if annotated is not None:
-            return bool(annotated)
-        
-        # Priority 2: Fallback to database query (least efficient)
-        return obj.likes.filter(user=user).exists()
-    
     @override
-    def validate(self, attrs):  # type: ignore[override]
-        # Validate reply data for creation, updates are blocked at the view layer.
-
-        initial_data = getattr(self, "initial_data", {}) or {}
-
-        # Only support creation
-        if self.instance is not None:
-            return attrs
-
-        # Ensure we have a `review` in attrs.
-        review = attrs.get("review")
-        if review is None:
-            context_review = self.context.get("review")
-            if context_review is not None:
-                attrs["review"] = context_review
-                review = context_review
-
-        if review is None:
-            raw_review_id = initial_data.get("reviewId")
-            if raw_review_id:
-                try:
-                    review = CourseReview.objects.get(pk=raw_review_id)
-                    attrs["review"] = review
-                except CourseReview.DoesNotExist:
-                    raise serializers.ValidationError({"reviewId": "invalid"})
-
-        if review is None:
-            raise serializers.ValidationError({"reviewId": "required"})
-
-        # Validate reply_to target if provided
-        reply_to_id = attrs.get("reply_to_id")
-        if reply_to_id is not None:
-            try:
-                reply_to_obj = CourseReviewReply.objects.get(pk=reply_to_id)
-            except CourseReviewReply.DoesNotExist:
-                raise serializers.ValidationError({"replyTo": "invalid reply target id"})
-            if reply_to_obj.is_deleted:
-                raise serializers.ValidationError({"replyTo": "reply target has been deleted"})
-            # Ensure reply target belongs to the same review
-            if str(reply_to_obj.review_id) != str(review.pk):
-                raise serializers.ValidationError({"replyTo": "reply target does not belong to the given reviewId"})
-
-        # Validate reply creation
-        return validate_course_review_reply_creation(attrs, initial_data)
-    
-    @override
-    def create(self, validated_data):  # type: ignore[override]
-        # Drop any author passed via serializer.save(author=...)
-        # This is a security measure: ensure the author is always taken from the request context (the authenticated user), preventing clients from forging author identity via `save()` method
-        validated_data.pop("author", None)
-
-        request = self.context.get("request")
-        user = request.user if request is not None else None
-        review = validated_data.pop("review", None)
-
-        if not user or not user.is_authenticated:
-            raise serializers.ValidationError({"detail": "Authentication required"})
-        if review is None:
-            raise serializers.ValidationError({"reviewId": "required"})
-
+    def create(self, validated_data):
         try:
             return create_course_review_reply(
-                user=user,
-                review=review,
+                user=self.context["request"].user,
+                review_id=validated_data.pop("review_id"),
                 payload=validated_data,
             )
         except ServiceError as e:
-            raise serializers.ValidationError({"detail": str(e)})
-    
+            raise serializers.ValidationError({"detail": str(e)}) from e
+
     @override
     def update(self, instance: CourseReviewReply, validated_data):  # type: ignore[override]
         # Reply updates are not allowed

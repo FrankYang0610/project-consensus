@@ -1,20 +1,24 @@
 from __future__ import annotations
 
 import logging
-from typing import TypedDict, override
+from typing import override
 
-from rest_framework import viewsets, permissions, status
+from rest_framework import viewsets, permissions, serializers, status
 from rest_framework.decorators import action
-from rest_framework.filters import SearchFilter, OrderingFilter
+from rest_framework.filters import SearchFilter
+from core.ordering import StableOrderingFilter
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from translation.services import Translator, TranslationError
+from core.rich_text import REVIEW, TEXT
+from translation.throttles import TranslationUserThrottle
+from translation.views import translation_response
 
-from accounts.services.privacy_service import can_view_course_reviews
+from accounts.services.privacy_service import can_view_course_reviews, visible_reviews
 from core.permissions import IsAuthorOrReadOnly
 from core.views import BaseUserContentListView
+from .services.course_get_teachers import teacher_summaries
 from .pagination import CourseReviewPagination, CourseListPagination
 from .annotations import annotate_user_vote, annotate_user_has_review
 
@@ -69,7 +73,7 @@ class CourseViewSet(viewsets.ReadOnlyModelViewSet):
     - Provide a nested `reviews` endpoint for convenience.
     """
 
-    queryset = Course.objects.all().prefetch_related("teachers").order_by("-last_updated")
+    queryset = Course.objects.order_by("-last_updated")
     serializer_class = CourseSerializer
 
     # Use course_id as the resource identifier (e.g., /api/courses/{uuid}/)
@@ -78,7 +82,7 @@ class CourseViewSet(viewsets.ReadOnlyModelViewSet):
     lookup_value_regex = r"(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"
 
     # Basic filtering/searching/ordering for list endpoint
-    filter_backends = [SearchFilter, OrderingFilter]
+    filter_backends = [SearchFilter, StableOrderingFilter]
     search_fields = ["subject_code", "title", "department"]
     ordering_fields = ["last_updated", "rating_score", "rating_reviews_count", "subject_code"]
 
@@ -100,7 +104,7 @@ class CourseViewSet(viewsets.ReadOnlyModelViewSet):
             qs = annotate_user_vote(qs, CourseVote, "course", user)
             qs = annotate_user_has_review(qs, CourseReview, "course", user)
         # Always prefetch teachers to avoid N+1 in serializers
-        return qs.prefetch_related("teachers")
+        return qs.prefetch_related(teacher_summaries())
 
     @override
     def get_serializer_context(self):  # type: ignore[override]
@@ -195,7 +199,7 @@ class CourseViewSet(viewsets.ReadOnlyModelViewSet):
         - If user voted same value: remove vote (toggle off); decrement corresponding counter.
         - If user voted different value: switch; decrement old counter and increment new counter.
 
-        All updates are done in a transaction with atomic F() updates to avoid race conditions.
+        Lock the course and commit the vote together with its counts.
         Returns minimal payload with latest counts and current userVote.
         """
         course = self.get_object()
@@ -235,7 +239,7 @@ class CourseReviewViewSet(viewsets.ModelViewSet):
     serializer_class = CourseReviewSerializer
     permission_classes = [IsAuthorOrReadOnly]
 
-    filter_backends = [SearchFilter, OrderingFilter]
+    filter_backends = [SearchFilter, StableOrderingFilter]
     ordering_fields = ["created_at", "updated_at", "likes_count", "overall_rating"]
     search_fields = ["content"]
     pagination_class = CourseReviewPagination
@@ -243,6 +247,7 @@ class CourseReviewViewSet(viewsets.ModelViewSet):
     @override
     def get_queryset(self):  # type: ignore[override]
         qs = super().get_queryset()
+        qs = qs.filter(visible_reviews(self.request.user))
         qs = CourseReviewFilter(self.request.query_params, user=self.request.user).apply(qs)
 
         # Annotate per-user isLiked to avoid N+1 exists() calls in serializer
@@ -252,24 +257,9 @@ class CourseReviewViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["POST"], permission_classes=[permissions.IsAuthenticated])
     def toggle_like(self, request, pk: str | None = None):
-        """Toggle like for current user (like if not liked, unlike if already liked).
-        
-        Behavior:
-        - If user has not liked: create like; increment likes_count.
-        - If user has liked: remove like; decrement likes_count.
-        
-        Returns updated review with current isLiked and likesCount.
-        """
-        assert pk is not None
         review = self.get_object()
-        user = request.user
-        try:
-            toggle_course_review_like(user=user, review=review)
-            review = self.get_queryset().get(pk=pk)
-            data = self.get_serializer(review, context={"request": request}).data
-            return Response(data, status=status.HTTP_200_OK)
-        except Exception as e:  # pragma: no cover
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        toggle_course_review_like(user=request.user, review=review)
+        return Response(self.get_serializer(self.get_object()).data)
     
     @override
     def perform_destroy(self, instance: CourseReview) -> None:  # type: ignore[override]
@@ -282,22 +272,13 @@ class CourseReviewViewSet(viewsets.ModelViewSet):
             delete_course_review(user=self.request.user, review=instance)
         except PermissionError as e:
             # Let DRF's exception handling generate a 403 response.
-            raise PermissionDenied(detail=str(e))
+            raise PermissionDenied(detail=str(e)) from e
 
     @action(detail=True, methods=["POST"], url_path="translate",
-            permission_classes=[permissions.AllowAny])
+            permission_classes=[permissions.AllowAny], throttle_classes=[TranslationUserThrottle])
     def translate(self, request: Request, pk: str | None = None):
         review = self.get_object()
-        target_language = request.data.get("target_language")
-        if not target_language:
-            return Response({"detail": "translation.targetLanguageRequired"}, status=status.HTTP_400_BAD_REQUEST)
-        try:
-            translated_content = Translator.translate(review.content, target_language)
-        except ValueError:
-            return Response({"detail": "translation.unsupportedLanguage"}, status=status.HTTP_400_BAD_REQUEST)
-        except TranslationError:
-            return Response({"detail": "translation.serviceUnavailable"}, status=status.HTTP_502_BAD_GATEWAY)
-        return Response({"content": translated_content}, status=status.HTTP_200_OK)
+        return translation_response(request, content=review.content, tags=REVIEW)
 
     @action(detail=False, methods=["GET"], url_path="stats", permission_classes=[permissions.AllowAny])
     def stats(self, request):
@@ -316,17 +297,17 @@ class CourseReviewReplyViewSet(viewsets.ModelViewSet):
     serializer_class = CourseReviewReplySerializer
     permission_classes = [IsAuthorOrReadOnly]
 
-    filter_backends = [SearchFilter, OrderingFilter]
+    filter_backends = [SearchFilter, StableOrderingFilter]
     ordering_fields = ["created_at", "likes_count"]
     search_fields = ["content"]
     pagination_class = CourseReviewPagination
 
     @override
     def get_queryset(self):  # type: ignore[override]
-        qs = super().get_queryset().filter(is_deleted=False)
+        qs = super().get_queryset().filter(visible_reviews(self.request.user, "review__"), is_deleted=False)
         review_id = self.request.query_params.get("review")
         if review_id:
-            qs = qs.filter(review_id=review_id)
+            qs = qs.filter(review_id=serializers.UUIDField().run_validation(review_id))
         # Annotate per-user isLiked to avoid N+1 exists() calls in serializer
         user = self.request.user
         qs = qs.with_user_interaction(user)
@@ -354,43 +335,19 @@ class CourseReviewReplyViewSet(viewsets.ModelViewSet):
             delete_course_review_reply(user=self.request.user, reply=instance)
         except PermissionError as e:
             # Let DRF's exception handling generate a 403 response.
-            raise PermissionDenied(detail=str(e))
+            raise PermissionDenied(detail=str(e)) from e
 
     @action(detail=True, methods=["POST"], permission_classes=[permissions.IsAuthenticated])
     def toggle_like(self, request, pk: str | None = None):
-        """Toggle like for current user (like if not liked, unlike if already liked).
-        
-        Behavior:
-        - If user has not liked: create like; increment likes_count.
-        - If user has liked: remove like; decrement likes_count.
-        
-        Returns updated reply with current isLiked and likes.
-        """
-        assert pk is not None
         reply = self.get_object()
-        user = request.user
-        try:
-            toggle_course_review_reply_like(user=user, reply=reply)
-            reply = self.get_queryset().get(pk=pk)
-            data = self.get_serializer(reply, context={"request": request}).data
-            return Response(data, status=status.HTTP_200_OK)
-        except Exception as e:  # pragma: no cover
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        toggle_course_review_reply_like(user=request.user, reply=reply)
+        return Response(self.get_serializer(self.get_object()).data)
 
     @action(detail=True, methods=["POST"], url_path="translate",
-            permission_classes=[permissions.AllowAny])
+            permission_classes=[permissions.AllowAny], throttle_classes=[TranslationUserThrottle])
     def translate(self, request: Request, pk: str | None = None):
         reply = self.get_object()
-        target_language = request.data.get("target_language")
-        if not target_language:
-            return Response({"detail": "translation.targetLanguageRequired"}, status=status.HTTP_400_BAD_REQUEST)
-        try:
-            translated_content = Translator.translate(reply.content, target_language)
-        except ValueError:
-            return Response({"detail": "translation.unsupportedLanguage"}, status=status.HTTP_400_BAD_REQUEST)
-        except TranslationError:
-            return Response({"detail": "translation.serviceUnavailable"}, status=status.HTTP_502_BAD_GATEWAY)
-        return Response({"content": translated_content}, status=status.HTTP_200_OK)
+        return translation_response(request, content=reply.content, tags=TEXT)
 
     @action(detail=False, methods=["GET"], url_path="find-review")
     def find_review(self, request):
@@ -414,7 +371,7 @@ class CourseReviewReplyViewSet(viewsets.ModelViewSet):
             )
         
         try:
-            reply_info = find_review_for_reply_id(reply_id)
+            reply_info = find_review_for_reply_id(serializers.UUIDField().run_validation(reply_id), request.user)
             return Response(reply_info, status=status.HTTP_200_OK)
         except ServiceError as e:
             if isinstance(e, NotFoundError):
@@ -444,6 +401,5 @@ class UserReviewsListView(BaseUserContentListView):
             .with_details()
             .with_user_interaction(self.request.user)
             .filter(author=target_user)
-            .order_by("-updated_at")
+            .order_by("-updated_at", "-id")
         )
-

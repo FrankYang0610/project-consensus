@@ -9,7 +9,4 @@ class NotificationsConfig(AppConfig):
 
     def ready(self):  # pragma: no cover
         # Import signals to register post_save hooks
-        try:
-            from . import signals  # noqa: F401
-        except Exception:
-            pass
+        from . import signals  # noqa: F401

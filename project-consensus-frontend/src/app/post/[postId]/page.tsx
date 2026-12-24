@@ -1,224 +1,75 @@
 "use client";
 
-import { useParams, useRouter } from "next/navigation";
-import * as React from "react";
-import dynamic from "next/dynamic";
+import { use, useState } from "react";
+import { notFound, useRouter } from "next/navigation";
 import { SiteNavigation } from "@/components/SiteNavigation";
 import { ForumPostDetailCard } from "@/components/ForumPostDetailCard";
 import { ForumPostCommentList } from "@/components/ForumPostCommentList";
-import { fetchForumPostById, toggleLikeForumPost, deleteForumPost } from "@/lib/api/forum-post";
-import { createForumComment } from "@/lib/api/forum-comment";
-import { isContentEmpty } from "@/lib/utils";
-import { useApp } from "@/contexts/AppContext";
-import { ForumPost } from "@/types";
+import { Button } from "@/components/ui/button";
+import { useI18n } from "@/hooks/use-i18n";
+import { useResource } from "@/hooks/use-resource";
+import { deleteForumPost, fetchForumPostById, toggleLikeForumPost } from "@/lib/api/forum-post";
+import type { ForumPost } from "@/types";
 
-// Dynamic import for client-only CKEditor component
-const RichTextEditor = dynamic(() => import("@/components/RichTextEditor"), { ssr: false });
-
-export default function PostPage() {
-  const params = useParams();
-  const router = useRouter();
-  const postId = params.postId as string;
-
-  const [post, setPost] = React.useState<ForumPost | null>(null);
-  const [commentContent, setCommentContent] = React.useState("");
-  const [commentIsAnonymous, setCommentIsAnonymous] = React.useState(false);
-  const [replyToId, setReplyToId] = React.useState<string | undefined>(undefined);
-  const [commentsRefreshKey, setCommentsRefreshKey] = React.useState(0);
-  const composerRef = React.useRef<HTMLDivElement | null>(null);
-  const [isComposerOpen, setIsComposerOpen] = React.useState(false);
-  const [isSubmittingComment, setIsSubmittingComment] = React.useState(false);
-  const [targetCommentId, setTargetCommentId] = React.useState<string | undefined>(undefined);
-
-  // 防止 "连点点赞/取消赞" 导致 UI 和后端状态打架的轻量级锁
-  // Lightweight lock to prevent double-tap like/unlike causing UI/server mismatch
-  // 
-  // 用法：
-  // - 某条帖子正在发起点赞/取消赞请求时，把这条帖子的 id 放进 Set 里；
-  // - 在请求成功、失败或超时后，再把它从 Set 里移除；
-  // - 只要 id 还在 Set 里，后续对同一条帖子的点击一律忽略（避免计数 "抖动"）。
-  // Meaning:
-  // - When a like/unlike request is in flight for a post, put its id into this Set
-  // - Remove the id after success/error/timeout
-  // - While the id stays in the Set, further toggles for that post are ignored
-  const postLikeInFlightRef = React.useRef<Set<string>>(new Set());
-
-  React.useEffect(() => {
-    let mounted = true;
-    fetchForumPostById(postId)
-      .then((data) => {
-        if (!mounted) return;
-        if (!data) {
-          // Redirect to dedicated not-found page for posts
-          router.replace("/post/not-found");
-          return;
-        }
-        setPost(data);
-      })
-      .catch((e) => {
-        console.error(e);
-        if (mounted) router.replace("/post/not-found");
-      });
-    return () => {
-      mounted = false;
-    };
-  }, [postId, router]);
-
-  const { user } = useApp();
-  const currentUserId = user?.id;
-
-  // Parse URL hash on mount and when URL changes
-  React.useEffect(() => {
-    const parseHash = () => {
-      const hash = window.location.hash;
-      if (hash && hash.startsWith('#comment-')) {
-        const commentId = hash.replace('#comment-', '');
-        if (commentId) {
-          setTargetCommentId(commentId);
-          return; // Don't scroll to top if we have a target comment
-        }
-      }
-      setTargetCommentId(undefined);
-      window.scrollTo(0, 0);
-    };
-
-    // Parse on mount
-    parseHash();
-
-    // Listen for hash changes (browser back/forward, manual hash changes)
-    window.addEventListener('hashchange', parseHash);
-    return () => window.removeEventListener('hashchange', parseHash);
-  }, [postId]);
-
-  const handleCommentLike = (commentId: string) => {
-    // Optimistic toggle like state for comment within the list via custom event update
-    const toggleEvent = new CustomEvent('pc:toggle-comment-like', { detail: { id: commentId } });
-    window.dispatchEvent(toggleEvent);
-  };
-
-  const handleCommentDelete = (commentId: string) => {
-    // Dispatch event to let the list perform optimistic delete + API
-    const ev = new CustomEvent('pc:delete-comment', { detail: { id: commentId } });
-    window.dispatchEvent(ev);
-  };
-
-  const handleAddComment = () => {
-    setIsComposerOpen(true);
-    setReplyToId(undefined);
-    requestAnimationFrame(() => {
-      const el = document.getElementById('composer-top');
-      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    });
-  };
-
-  const handleReplyToComment = (commentId: string) => {
-    setIsComposerOpen(true);
-    setReplyToId(commentId);
-    requestAnimationFrame(() => {
-      const el = document.getElementById(`composer-for-comment-${commentId}`);
-      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    });
-  };
-
-
-  const handleDeletePost = async (id: string) => {
-    try {
-      await deleteForumPost(id);
-      router.push("/");
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  const handleSubmitComment = async () => {
-    if (!post) return;
-    // For rich text content, we need to check if there's actual content beyond just HTML tags
-    if (isContentEmpty(commentContent)) return;
-    if (isSubmittingComment) return;
-    try {
-      setIsSubmittingComment(true);
-      const created = await createForumComment({
-        content: commentContent.trim(),
-        postId: postId,
-        replyTo: replyToId,
-        isAnonymous: commentIsAnonymous,
-      });
-      // Optimistically bump post comment count
-      setPost(prev => prev ? { ...prev, commentsCount: Math.max(0, (prev.commentsCount ?? 0) + 1) } : prev);
-      setCommentContent("");
-      setCommentIsAnonymous(false);
-      setReplyToId(undefined);
-      setIsComposerOpen(false);
-      // Notify list that a comment is created (to bump parent replies immediately)
-      window.dispatchEvent(new CustomEvent('pc:comment-created', { detail: { comment: created } }));
-      // Ask the comment list to load pages up to the new comment and scroll to it
-      requestAnimationFrame(() => {
-        window.dispatchEvent(new CustomEvent('pc:jump-to-comment', { detail: { id: created.id } }));
-      });
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setIsSubmittingComment(false);
-    }
-  };
-
-  if (!post) return null;
+export default function PostPage({ params }: { params: Promise<{ postId: string }> }) {
+  const { postId } = use(params);
+  const { t } = useI18n();
+  const { data, loading, error, retry } = useResource(postId, init => fetchForumPostById(postId, init));
+  if (data === null) notFound();
 
   return (
     <>
       <SiteNavigation />
-      <div className="min-h-screen bg-background overflow-x-hidden">
-        <main className="w-full py-4 sm:py-8">
-          <div className="container mx-auto px-4 max-w-4xl">
-            <ForumPostDetailCard
-              post={post}
-              onLike={(id) => {
-                if (!post) return;
-                if (postLikeInFlightRef.current.has(id)) return;
-                postLikeInFlightRef.current.add(id);
-                const wasLiked = post.isLiked ?? false;
-                const prevLikes = post.likesCount ?? 0;
-                const willLike = !wasLiked;
-                // optimistic
-                setPost(prev => prev ? { ...prev, isLiked: willLike, likesCount: Math.max(0, (prev.likesCount ?? 0) + (willLike ? 1 : -1)) } : prev);
+      <main className="container mx-auto max-w-4xl px-4 py-4 sm:py-8">
+        {loading && <p role="status">{t("post.loading")}</p>}
+        {error && <Button onClick={retry}>{t("common.loadFailedRetry")}</Button>}
+        {data && <PostDetail key={postId} initialPost={data} />}
+      </main>
+    </>
+  );
+}
 
-                toggleLikeForumPost(id)
-                  .then((data) => {
-                    // reconcile with server response
-                    setPost(prev => prev ? { ...prev, isLiked: !!data.isLiked, likesCount: Math.max(0, data.likesCount) } : prev);
-                    postLikeInFlightRef.current.delete(id);
-                  })
-                  .catch(() => {
-                    setPost(prev => prev ? { ...prev, isLiked: wasLiked, likesCount: Math.max(0, prevLikes) } : prev);
-                    postLikeInFlightRef.current.delete(id);
-                  });
-              }}
-              onDelete={handleDeletePost}
-              onUpdated={(p) => setPost(p)}
-            />
-            <ForumPostCommentList
-              onLike={handleCommentLike}
-              onReply={handleReplyToComment}
-              onDelete={handleCommentDelete}
-              onAddComment={handleAddComment}
-              currentUserId={currentUserId}
-              postId={postId}
-              totalCount={post.commentsCount ?? 0}
-              isComposerOpen={isComposerOpen}
-              replyToId={replyToId}
-              composerValue={commentContent}
-              onComposerChange={setCommentContent}
-              composerIsAnonymous={commentIsAnonymous}
-              onComposerAnonymousChange={(v) => setCommentIsAnonymous(Boolean(v))}
-              onSubmitComposer={handleSubmitComment}
-              isComposerSubmitting={isSubmittingComment}
-              onCancelComposer={() => { setReplyToId(undefined); setIsComposerOpen(false); }}
-              targetCommentId={targetCommentId}
-              key={commentsRefreshKey}
-            />
-          </div>
-        </main>
-      </div>
+function PostDetail({ initialPost }: { initialPost: ForumPost }) {
+  const { t } = useI18n();
+  const router = useRouter();
+  const [post, setPost] = useState(initialPost);
+  const [pending, setPending] = useState<"like" | "delete">();
+  const [failed, setFailed] = useState(false);
+
+  async function toggleLike() {
+    setFailed(false);
+    setPending("like");
+    try {
+      const { isLiked, likesCount } = await toggleLikeForumPost(post.id);
+      setPost(previous => ({ ...previous, isLiked, likesCount }));
+    } catch {
+      setFailed(true);
+    } finally {
+      setPending(undefined);
+    }
+  }
+
+  async function removePost() {
+    setFailed(false);
+    setPending("delete");
+    try {
+      await deleteForumPost(post.id);
+      router.replace("/");
+    } catch {
+      setFailed(true);
+      setPending(undefined);
+    }
+  }
+
+  return (
+    <>
+      <ForumPostDetailCard post={post} onLike={toggleLike} onDelete={removePost} onUpdated={setPost} pending={!!pending} />
+      {failed && <p role="alert" className="text-destructive">{t("common.actionFailed")}</p>}
+      <ForumPostCommentList
+        postId={post.id}
+        totalCount={post.commentsCount}
+        onCreated={() => setPost(previous => ({ ...previous, commentsCount: previous.commentsCount + 1 }))}
+      />
     </>
   );
 }

@@ -116,7 +116,12 @@ export function SiteNavigation({ showBackButton = false, onBackClick }: SiteNavi
   const { t, language, changeLanguage } = useI18n();
 
   // Auth状态 / Auth status
-  const { isLoggedIn, isLoading, openLoginModal } = useApp();
+  const { isLoggedIn, isLoading, openLoginModal, sessionError, retrySession } = useApp();
+  const accountMenu = isLoggedIn ? <UserMenu /> : (
+    <Button variant="outline" size="sm" onClick={sessionError ? retrySession : openLoginModal}>
+      {sessionError ? t('common.loadFailedRetry') : t('auth.login')}
+    </Button>
+  );
 
   // Controls mobile menu open/close state
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -365,13 +370,7 @@ export function SiteNavigation({ showBackButton = false, onBackClick }: SiteNavi
 
           {/* User authentication component - visible on larger screens */}
           <div className="hidden md:block">
-            {!isLoading && (
-              isLoggedIn ? (
-                <UserMenu />
-              ) : (
-                <Button variant="outline" size="sm" onClick={openLoginModal}>{t('auth.login')}</Button>
-              )
-            )}
+            {!isLoading && accountMenu}
           </div>
 
           {/* Mobile menu button - only visible on small screens */}
@@ -395,13 +394,7 @@ export function SiteNavigation({ showBackButton = false, onBackClick }: SiteNavi
             <div className="py-2 flex items-center gap-2">
               <SearchBar className="flex-1" showMobileVersion={true} placeholder={t('search.placeholder')} />
               <ThemeToggle />
-              {!isLoading && (
-                isLoggedIn ? (
-                  <UserMenu />
-                ) : (
-                  <Button variant="outline" size="sm" onClick={openLoginModal}>{t('auth.login')}</Button>
-                )
-              )}
+              {!isLoading && accountMenu}
             </div>
 
             {/* Forum link - mobile simple link */}

@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useI18n } from "@/hooks/use-i18n";
 import { TeacherPreviewCard } from "@/components/TeacherPreviewCard";
-import { fetchTeachers, fetchTeacherStats } from "@/lib/api/teacher";
+import { fetchTeachers } from "@/lib/api/teacher";
 import type { Teacher } from "@/types";
 import { useInfiniteList } from "@/hooks/use-infinite-list";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -31,6 +31,28 @@ const TEACHER_SORT_ORDERS = {
 type SortKey = keyof typeof TEACHER_SORT_ORDERS;
 const DEFAULT_SORT: SortKey = "name";
 
+function TeacherSearch({ query, onSearch }: { query: string; onSearch: (q: string) => void }) {
+  const { t } = useI18n();
+  const [value, setValue] = React.useState(query);
+  return (
+    <form className="flex-1 flex gap-2" onSubmit={event => {
+      event.preventDefault();
+      onSearch(value.trim());
+    }}>
+      <Input
+        type="search" placeholder={t("teachers.searchPlaceholder")} value={value}
+        onChange={event => setValue(event.target.value)} className="flex-1"
+      />
+      <Button type="submit">{t("teachers.search")}</Button>
+      {value && (
+        <Button type="button" variant="outline" onClick={() => { setValue(""); onSearch(""); }}>
+          {t("teachers.clear")}
+        </Button>
+      )}
+    </form>
+  );
+}
+
 function TeachersPageContent() {
   const { t } = useI18n();
   const router = useRouter();
@@ -40,15 +62,6 @@ function TeachersPageContent() {
   const query = (searchParams.get("q") || "").trim();
   const sortKey = (searchParams.get("sort") || DEFAULT_SORT) as SortKey;
   const sortOrder = TEACHER_SORT_ORDERS[sortKey] || TEACHER_SORT_ORDERS[DEFAULT_SORT];
-
-  // Local state for search input (only committed on Enter)
-  const [searchInput, setSearchInput] = React.useState<string>(query);
-
-  // Keep input in sync when URL ?q changes
-  React.useEffect(() => {
-    if (query !== searchInput) setSearchInput(query);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query]);
 
   // Build URL and API params from the same source
   const updateUrl = React.useCallback((params: { q?: string; sort?: SortKey }) => {
@@ -70,47 +83,18 @@ function TeachersPageContent() {
     hasMore,
     loading,
     error: loadError,
-    setError: setLoadError,
     loadMore,
-    reset,
+
     totalCount: teachersTotalCount,
   } = useInfiniteList<Teacher, { q?: string; ordering?: string }>({
     pageFetcher: fetchTeachers,
-    initialParams: apiParams,
+    params: apiParams,
     pageSize: 20,
     dedupeKey: (t) => t.id,
     cacheKey: "teachers-list",
   });
 
-  // Fetch total teacher count from stats (only when not searching)
-  const [statsTotal, setStatsTotal] = React.useState<number | null>(null);
-  React.useEffect(() => {
-    if (!query) {
-      fetchTeacherStats()
-        .then((stats) => setStatsTotal(stats.teachers))
-        .catch(() => setStatsTotal(null));
-    }
-  }, [query]);
-
-  // Use stats total when not searching, otherwise use search results count
-  const countForDisplay = query
-    ? (teachersTotalCount ?? teachers.length)
-    : (statsTotal ?? teachersTotalCount ?? teachers.length);
-
-  // Reload when URL params change
-  React.useEffect(() => {
-    reset(apiParams);
-  }, [apiParams, reset]);
-
-  const handleSearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    updateUrl({ q: searchInput.trim() || undefined, sort: sortKey });
-  };
-
-  const handleClearSearch = () => {
-    setSearchInput("");
-    updateUrl({ q: undefined, sort: sortKey });
-  };
+  const countForDisplay = teachersTotalCount ?? teachers.length;
 
   const handleSortChange = (newSort: string) => {
     updateUrl({ q: query || undefined, sort: newSort as SortKey });
@@ -136,27 +120,7 @@ function TeachersPageContent() {
         <CardContent className="p-4 sm:p-6">
           <div className="flex flex-col sm:flex-row gap-3">
             {/* Search Input */}
-            <form onSubmit={handleSearch} className="flex-1 flex gap-2">
-              <Input
-                type="text"
-                placeholder={t("teachers.searchPlaceholder")}
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                className="flex-1"
-              />
-              <Button type="submit" variant="default">
-                {t("teachers.search")}
-              </Button>
-              {searchInput && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={handleClearSearch}
-                >
-                  {t("teachers.clear")}
-                </Button>
-              )}
-            </form>
+            <TeacherSearch key={query} query={query} onSearch={q => updateUrl({ q, sort: sortKey })} />
 
             {/* Sort Dropdown */}
             <DropdownMenu>
@@ -196,7 +160,7 @@ function TeachersPageContent() {
             <p className="text-destructive mb-4">
               {t("common.loadFailedRetry")}
             </p>
-            <Button onClick={() => { setLoadError(false); loadMore(); }} variant="outline">
+            <Button onClick={loadMore} variant="outline">
               {t("teachers.retry")}
             </Button>
           </CardContent>
@@ -240,7 +204,7 @@ function TeachersPageContent() {
             <div className="flex justify-center">
               <Button
                 className="mt-2"
-                onClick={() => { setLoadError(false); loadMore(); }}
+                onClick={loadMore}
               >
                 {t("common.loadFailedRetry")}
               </Button>

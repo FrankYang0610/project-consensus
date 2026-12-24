@@ -25,17 +25,10 @@ export async function fetchForumPostById(
   init?: RequestInit
 ): Promise<ForumPost | null> {
   try {
-    const data = await apiGet<ForumPost>(
-      `/api/forum/posts/${encodeURIComponent(postId)}/`,
-      init
-    );
-    return data ?? null;
+    return await apiGet<ForumPost>(`/api/forum/posts/${encodeURIComponent(postId)}/`, init);
   } catch (error) {
-    if (error instanceof HttpError && error.status === 404) {
-      return null; // Missing post is not an error
-    }
-    console.error(`Failed to fetch forum post ${postId}:`, error);
-    return null;
+    if (error instanceof HttpError && error.status === 404) return null;
+    throw error;
   }
 }
 

@@ -1,5 +1,6 @@
 import { apiGet } from "./api-utils";
 import type { SearchResponse, SearchParams } from "@/types/search";
+import { localPath } from "../links";
 import { validateSearchQuery } from "@/lib/search-utils";
 
 /**
@@ -14,17 +15,21 @@ export async function searchGlobal(
   // Validate and sanitize query on frontend
   const validation = validateSearchQuery(params.q);
   if (!validation.isValid) {
-    throw new Error(validation.error || "Invalid search query");
+    throw new Error(validation.error);
   }
 
   const q = new URLSearchParams();
-  q.set('q', validation.sanitizedValue!);
+  q.set('q', validation.sanitizedValue);
   
   if (params.page) q.set('page', String(params.page));
   if (params.page_size) q.set('page_size', String(params.page_size));
   if (params.types) q.set('types', params.types);
   
-  return apiGet<SearchResponse>(`/api/search/?${q.toString()}`, init);
+  const data = await apiGet<SearchResponse>(`/api/search/?${q}`, init);
+  if (!data.results.every(result => localPath(result.url))) {
+    throw new Error('Invalid search result route');
+  }
+  return data;
 }
 
 /**

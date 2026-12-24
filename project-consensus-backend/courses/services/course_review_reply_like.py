@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-import logging
 from django.db import transaction
+from django.shortcuts import get_object_or_404
+
+from accounts.services.privacy_service import visible_reviews
 
 from .course_notification import emit_notification_for_reply_like
 
@@ -11,24 +13,21 @@ from ..models import (
 )
 
 
-logger = logging.getLogger(__name__)
 
-
+@transaction.atomic
 def toggle_course_review_reply_like(*, user, reply: CourseReviewReply) -> bool:
-    """Toggle like for a course review reply.
-
-    Returns True if now liked, False if unliked.
-    Also emits a notification on like (best-effort, non-blocking) to the reply author.
-    """
-    with transaction.atomic():
-        existing = CourseReviewReplyLike.objects.filter(reply=reply, user=user).first()
-        if existing:
-            existing.delete()
-            reply.decrement_like()
-            return False
-
-        like = CourseReviewReplyLike.objects.create(reply=reply, user=user)
+    """Serialize toggles on the reply so the count and the user's like always agree."""
+    reply = get_object_or_404(
+        CourseReviewReply.objects.select_for_update(of=("self",), no_key=True).filter(
+            visible_reviews(user, "review__"), is_deleted=False,
+        ),
+        pk=reply.pk,
+    )
+    like, created = CourseReviewReplyLike.objects.get_or_create(reply=reply, user=user)
+    if created:
         reply.increment_like()
-
         emit_notification_for_reply_like(reply=reply, user=user, like=like)
-        return True
+    else:
+        like.delete()
+        reply.decrement_like()
+    return created

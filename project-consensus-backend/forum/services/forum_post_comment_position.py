@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional
 
-from ..models import ForumPost, ForumPostComment
+from django.db.models import Count, Q
+
+from accounts.services.privacy_service import visible_comments, visible_posts
+from ..models import ForumPostComment
 
 
 class CommentDoesNotBelongToPostError(Exception):
@@ -16,6 +19,7 @@ def compute_forum_post_comment_position(
     page_size_param: Optional[str],
     default_page_size: int,
     max_page_size: int,
+    viewer=None,
 ) -> Dict[str, object]:
     """Compute anchor position info for a comment within its post feed.
 
@@ -35,28 +39,19 @@ def compute_forum_post_comment_position(
 
     Raises:
         ForumPostComment.DoesNotExist: if the comment is missing.
-        ForumPost.DoesNotExist: if the parent post is missing.
         CommentDoesNotBelongToPostError: if comment.post_id != post_id.
     """
-    # Fetch target comment with minimal fields
-    target = ForumPostComment.objects.only("id", "created_at", "post_id").get(pk=comment_id)
-
-    # Ensure the comment belongs to the given post
+    visible = ForumPostComment.objects.filter(visible_comments(viewer), visible_posts(viewer, "post__"))
+    target = visible.only("id", "created_at", "post_id").get(pk=comment_id)
     if str(target.post_id) != str(post_id):
         raise CommentDoesNotBelongToPostError()
 
-    # Ensure the parent post exists (defensive; should normally exist if the FK is valid)
-    if not ForumPost.objects.filter(pk=post_id).exists():
-        raise ForumPost.DoesNotExist()
-
-    base_qs = ForumPostComment.objects.filter(post_id=post_id)
-
-    # Count of items strictly before the target by ordering (created_at asc, id asc)
-    less_count = base_qs.filter(created_at__lt=target.created_at).count()
-    tie_count = base_qs.filter(created_at=target.created_at, id__lte=target.id).count()
-    index = max(less_count + tie_count - 1, 0)
-
-    total_count = base_qs.count()
+    before = Q(created_at__lt=target.created_at) | Q(created_at=target.created_at, id__lt=target.id)
+    counts = visible.filter(post_id=post_id).aggregate(
+        total=Count("pk"), preceding=Count("pk", filter=before)
+    )
+    index = counts["preceding"]
+    total_count = counts["total"]
 
     # Determine page size, clamped between 1 and max_page_size
     try:

@@ -4,14 +4,13 @@ Wiki application views.
 Provides ViewSets for WikiCategory and WikiPage models with appropriate permissions.
 """
 
-from rest_framework import viewsets, status
+from rest_framework import viewsets, serializers
 from rest_framework.decorators import action
+from rest_framework.permissions import SAFE_METHODS
 from rest_framework.response import Response
-from django.db.models import Q, Count
-from django.shortcuts import get_object_or_404
+from django.db.models import Case, Count, Q, When
 from django.conf import settings
 from django.http import Http404
-import logging
 from .models import WikiPage, WikiCategory
 from .serializers import (
     WikiPageListSerializer,
@@ -19,50 +18,47 @@ from .serializers import (
     WikiPageCreateUpdateSerializer,
     WikiCategorySerializer,
 )
-from .permissions import IsAdminOrReadOnly, IsStaffUser
-
-logger = logging.getLogger(__name__)
+from .permissions import WikiPermissions, can_view_drafts
 
 
-class WikiCategoryViewSet(viewsets.ModelViewSet):
-    """
-    Wiki 分类视图集 / Wiki Category ViewSet
-    
-    Provides CRUD operations for wiki categories.
-    
-    - List/Retrieve: Available to all users
-    - Create/Update/Delete: Admin only
-    
-    Endpoints:
-        GET    /api/wiki/categories/        - List all categories
-        POST   /api/wiki/categories/        - Create category (admin)
-        GET    /api/wiki/categories/:slug/  - Retrieve category
-        PUT    /api/wiki/categories/:slug/  - Update category (admin)
-        DELETE /api/wiki/categories/:slug/  - Delete category (admin)
-    """
+class LocalizedWikiViewSet(viewsets.ModelViewSet):
+    permission_classes = [WikiPermissions]
+    lookup_field = "slug"
+
+    def get_object(self):
+        # A default translation is useful for reading, but never selects a write target.
+        if self.request.method not in SAFE_METHODS:
+            try:
+                return super().get_object()
+            except self.queryset.model.MultipleObjectsReturned:
+                raise serializers.ValidationError({"language": "Specify the target language in the URL."}) from None
+
+        matches = self.filter_queryset(self.get_queryset()).filter(slug=self.kwargs["slug"])
+        if not self.request.query_params.get("language"):
+            preferred = Case(When(language=settings.DEFAULT_CONTENT_LANGUAGE, then=0), default=1)
+            matches = matches.order_by(preferred, "id")
+        obj = matches.first()
+        if obj is None:
+            raise Http404
+        self.check_object_permissions(self.request, obj)
+        return obj
+
+
+class WikiCategoryViewSet(LocalizedWikiViewSet):
     queryset = WikiCategory.objects.all()
     serializer_class = WikiCategorySerializer
-    permission_classes = [IsAdminOrReadOnly]
-    lookup_field = 'slug'
     
     def get_serializer_context(self):
         """Provide translations_by_group to help serializer avoid N+1 for translations."""
         ctx = super().get_serializer_context()
-        try:
-            groups = list(self.get_queryset().values_list('translation_group', flat=True))
-            items = (
-                WikiCategory.objects
-                .filter(translation_group__in=groups)
-                .values('translation_group', 'id', 'language', 'slug')
-            )
-            mapping = {}
-            for row in items:
-                tg = row['translation_group']
-                mapping.setdefault(tg, []).append({'id': row['id'], 'language': row['language'], 'slug': row['slug']})
-            ctx['translations_by_group'] = mapping
-        except Exception:
-            # Fallback: no mapping, but log for observability
-            logger.exception("Failed to build translations_by_group in WikiCategoryViewSet")
+        groups = self.get_queryset().values("translation_group")
+        items = WikiCategory.objects.filter(translation_group__in=groups).values(
+            "translation_group", "id", "language", "slug"
+        )
+        mapping = {}
+        for item in items:
+            mapping.setdefault(item.pop("translation_group"), []).append(item)
+        ctx["translations_by_group"] = mapping
         return ctx
 
     def get_queryset(self):
@@ -93,57 +89,10 @@ class WikiCategoryViewSet(viewsets.ModelViewSet):
         
         return queryset
 
-    def get_object(self):
-        """
-        根据 slug 和 language 获取分类对象；若未提供 language，则默认 zh-CN
-        """
-        slug = self.kwargs.get(self.lookup_field)
-        language = self.request.query_params.get('language')
-        queryset = self.filter_queryset(self.get_queryset())
 
-        if language:
-            return get_object_or_404(queryset, slug=slug, language=language)
+class WikiPageViewSet(LocalizedWikiViewSet):
+    queryset = WikiPage.objects.select_related("author__profile", "category")
 
-        default_language = settings.DEFAULT_CONTENT_LANGUAGE
-        obj = queryset.filter(slug=slug, language=default_language).first()
-        if obj is not None:
-            return obj
-
-        # Fallback: if requested slug exists but default language version is missing,
-        # return any available language without ordering overhead.
-        obj = queryset.filter(slug=slug).order_by('id').first()
-        if obj is not None:
-            return obj
-        raise Http404
-    
-
-class WikiPageViewSet(viewsets.ModelViewSet):
-    """
-    Wiki 页面视图集 / Wiki Page ViewSet
-    
-    Provides CRUD operations for wiki pages with search and filtering.
-    
-    - List/Retrieve: All users (only published pages for non-staff)
-    - Create/Update/Delete: Admin only
-    
-    Endpoints:
-        GET    /api/wiki/pages/        - List pages
-        POST   /api/wiki/pages/        - Create page (admin)
-        GET    /api/wiki/pages/:slug/  - Retrieve page
-        PUT    /api/wiki/pages/:id/    - Update page (admin)
-        DELETE /api/wiki/pages/:id/    - Delete page (admin)
-    
-    Query Parameters:
-        - search: Search in title and content
-        - category: Filter by category slug
-        - status: Filter by status (admin only)
-        - tags: Filter by tags (comma-separated)
-        - language: Filter by BCP47 language code (e.g., 'zh-CN', 'zh-HK', 'en')
-        - translation_group: Filter by translation group UUID
-    """
-    permission_classes = [IsAdminOrReadOnly]
-    lookup_field = 'slug'
-    
     def get_serializer_class(self):
         """
         根据动作选择序列化器 / Choose serializer based on action
@@ -152,7 +101,7 @@ class WikiPageViewSet(viewsets.ModelViewSet):
         - retrieve: WikiPageDetailSerializer (with content)
         - create/update: WikiPageCreateUpdateSerializer
         """
-        if self.action == 'list':
+        if self.action in {"list", "drafts"}:
             return WikiPageListSerializer
         elif self.action in ['create', 'update', 'partial_update']:
             return WikiPageCreateUpdateSerializer
@@ -165,11 +114,13 @@ class WikiPageViewSet(viewsets.ModelViewSet):
         Non-staff users can only see published pages.
         Supports filtering by search, category, status, tags, language, and translation group.
         """
-        queryset = WikiPage.objects.select_related('author', 'category')
+        queryset = super().get_queryset()
+        if self.action in ('list', 'drafts'):
+            queryset = queryset.defer('content')
         
         # 普通用户只能看到已发布的页面
-        # Non-staff users can only see published pages
-        if not (self.request.user and self.request.user.is_staff):
+        show_drafts = can_view_drafts(self.request.user)
+        if not show_drafts:
             queryset = queryset.filter(status='published')
         
         # 语言过滤 / Language filter
@@ -180,7 +131,7 @@ class WikiPageViewSet(viewsets.ModelViewSet):
         # 翻译组过滤 / Translation group filter
         translation_group = self.request.query_params.get('translation_group', None)
         if translation_group:
-            queryset = queryset.filter(translation_group=translation_group)
+            queryset = queryset.filter(translation_group=serializers.UUIDField().run_validation(translation_group))
         
         # 搜索功能 / Search functionality
         search = self.request.query_params.get('search', None)
@@ -197,7 +148,7 @@ class WikiPageViewSet(viewsets.ModelViewSet):
             queryset = queryset.filter(category__slug=category)
         
         # 状态过滤（仅管理员）/ Status filter (admin only)
-        if self.request.user and self.request.user.is_staff:
+        if show_drafts:
             status_filter = self.request.query_params.get('status', None)
             if status_filter:
                 queryset = queryset.filter(status=status_filter)
@@ -212,29 +163,6 @@ class WikiPageViewSet(viewsets.ModelViewSet):
         
         return queryset
     
-    def get_object(self):
-        """
-        根据 slug 和 language 精确获取页面；默认 language=zh-CN
-        """
-        slug = self.kwargs.get(self.lookup_field)
-        language = self.request.query_params.get('language')
-        queryset = self.filter_queryset(self.get_queryset())
-
-        if language:
-            return get_object_or_404(queryset, slug=slug, language=language)
-
-        default_language = settings.DEFAULT_CONTENT_LANGUAGE
-        obj = queryset.filter(slug=slug, language=default_language).first()
-        if obj is not None:
-            return obj
-
-        # Fallback: if requested slug exists but default language version is missing,
-        # return any available language without ordering overhead.
-        obj = queryset.filter(slug=slug).order_by('id').first()
-        if obj is not None:
-            return obj
-        raise Http404
-    
     def retrieve(self, request, *args, **kwargs):
         """
         获取单个页面 / Retrieve a single page
@@ -245,7 +173,7 @@ class WikiPageViewSet(viewsets.ModelViewSet):
         
         # 增加浏览量（仅非管理员访问时）
         # Increment view count (only for non-staff access)
-        if not (request.user and request.user.is_staff):
+        if not request.user.is_staff:
             instance.increment_view_count()
         
         serializer = self.get_serializer(instance)
@@ -258,56 +186,24 @@ class WikiPageViewSet(viewsets.ModelViewSet):
         Automatically sets the author to the current user.
         """
         serializer.save(author=self.request.user)
-    
-    def perform_update(self, serializer):
-        """
-        更新页面 / Update page
-        
-        Saves the updated page.
-        """
-        serializer.save()
-    
-    @action(detail=False, methods=['get'], permission_classes=[IsStaffUser])
-    def drafts(self, request):
-        """
-        获取草稿列表（仅管理员）/ Get list of draft pages (admin only)
-        
-        Endpoint: GET /api/wiki/pages/drafts/
-        """
-        drafts = self.get_queryset().filter(status='draft')
-        page = self.paginate_queryset(drafts)
-        if page is not None:
-            serializer = WikiPageListSerializer(page, many=True)
-            return self.get_paginated_response(serializer.data)
-        
-        serializer = WikiPageListSerializer(drafts, many=True)
-        return Response(serializer.data)
-    
-    @action(detail=True, methods=['post'], permission_classes=[IsStaffUser])
-    def publish(self, request, slug=None):
-        """
-        发布页面（仅管理员）/ Publish page (admin only)
-        
-        Endpoint: POST /api/wiki/pages/:slug/publish/
-        """
-        page = self.get_object()
-        page.status = 'published'
-        page.save(update_fields=['status'])
-        
-        serializer = WikiPageDetailSerializer(page)
-        return Response(serializer.data)
-    
-    @action(detail=True, methods=['post'], permission_classes=[IsStaffUser])
-    def unpublish(self, request, slug=None):
-        """
-        取消发布页面（仅管理员）/ Unpublish page (admin only)
-        
-        Endpoint: POST /api/wiki/pages/:slug/unpublish/
-        """
-        page = self.get_object()
-        page.status = 'draft'
-        page.save(update_fields=['status'])
-        
-        serializer = WikiPageDetailSerializer(page)
-        return Response(serializer.data)
 
+    @action(detail=False, methods=["get"])
+    def drafts(self, request):
+        drafts = self.get_queryset().filter(status="draft")
+        page = self.paginate_queryset(drafts)
+        data = self.get_serializer(page if page is not None else drafts, many=True).data
+        return self.get_paginated_response(data) if page is not None else Response(data)
+
+    def _set_status(self, status):
+        page = self.get_object()
+        page.status = status
+        page.save(update_fields=["status", "updated_at"])
+        return Response(self.get_serializer(page).data)
+
+    @action(detail=True, methods=["post"])
+    def publish(self, request, slug=None):
+        return self._set_status("published")
+
+    @action(detail=True, methods=["post"])
+    def unpublish(self, request, slug=None):
+        return self._set_status("draft")

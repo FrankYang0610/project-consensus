@@ -4,11 +4,14 @@ Forum application Django admin configuration.
 Provides admin interfaces for ForumPost, ForumPostComment, ForumPostLike, ForumPostCommentLike, and ForumPostCommentContentBackup models.
 """
 
+from collections import Counter
+
 from django.contrib import admin
 from django.db import transaction
 from django.db.models import Case, Count, Value, When
 from django.utils.html import strip_tags
 
+from accounts.services import decrement_forum_post_comments_count, increment_forum_post_comments_count
 from .models import (
     ForumPost,
     ForumPostComment,
@@ -116,7 +119,7 @@ class ForumPostAdmin(admin.ModelAdmin):
             obj.is_edited = True
         super().save_model(request, obj, form, change)
 
-    @admin.action(description="Toggle content warning on selected posts")
+    @admin.action(permissions=["change"], description="Toggle content warning on selected posts")
     def toggle_content_warning(self, request, queryset):
         """Toggle content warning for selected posts"""
         count = queryset.count()
@@ -128,7 +131,7 @@ class ForumPostAdmin(admin.ModelAdmin):
         )
         self.message_user(request, f"Content warning toggled for {count} posts.")
 
-    @admin.action(description="Clear content warning on selected posts")
+    @admin.action(permissions=["change"], description="Clear content warning on selected posts")
     def clear_content_warning(self, request, queryset):
         """Clear content warning for selected posts"""
         updated = queryset.update(has_content_warning=False)
@@ -206,80 +209,42 @@ class ForumPostCommentAdmin(admin.ModelAdmin):
 
     actions = ["soft_delete_comments", "restore_comments"]
 
-    @admin.action(description="Soft delete selected comments (with backup)")
+    @admin.action(permissions=["change"], description="Soft delete selected comments (with backup)")
+    @transaction.atomic
     def soft_delete_comments(self, request, queryset):
-        """Soft delete comments: backup content, then mark as deleted and clear content."""
-        # Only process comments that are not already deleted
-        to_delete = queryset.filter(is_deleted=False).exclude(content="")
-
-        # Backup content before deletion
-        backups = []
-        for comment in to_delete:
-            backups.append(ForumPostCommentContentBackup(
-                comment_id=comment.id,
-                content=comment.content,
-                deleted_by=request.user.username,
-            ))
-
-        # Bulk create backups and perform soft delete atomically
-        with transaction.atomic():
-            if backups:
-                ForumPostCommentContentBackup.objects.bulk_create(
-                    backups,
-                    update_conflicts=True,
-                    unique_fields=["comment_id"],
-                    update_fields=["content", "deleted_at", "deleted_by"],
-                )
-            updated = to_delete.update(is_deleted=True, content="")  # Perform soft delete
-        
-        already_deleted = queryset.filter(is_deleted=True).count()
-        if already_deleted:
-            self.message_user(
-                request,
-                f"{updated} comments soft deleted (content backed up). "
-                f"{already_deleted} were already deleted."
+        comments = list(
+            queryset.select_for_update(of=("self",)).filter(is_deleted=False).order_by("pk")
+        )
+        backups = [
+            ForumPostCommentContentBackup(
+                comment_id=comment.pk, content=comment.content, deleted_by=request.user.username,
             )
-        else:
-            self.message_user(
-                request,
-                f"{updated} comments soft deleted (content backed up)."
-            )
+            for comment in comments
+        ]
+        ForumPostCommentContentBackup.objects.bulk_create(
+            backups, update_conflicts=True, unique_fields=["comment_id"],
+            update_fields=["content", "deleted_at", "deleted_by"],
+        )
+        ids = [comment.pk for comment in comments]
+        updated = ForumPostComment.objects.filter(pk__in=ids).update(is_deleted=True, content="")
+        for author_id, count in sorted(Counter(c.author_id for c in comments).items()):
+            decrement_forum_post_comments_count(user_id=author_id, delta=count)
+        self.message_user(request, f"{updated} comments hidden and backed up.")
 
-    @admin.action(description="Restore selected comments (from backup)")
+    @admin.action(permissions=["change"], description="Restore selected comments (from backup)")
+    @transaction.atomic
     def restore_comments(self, request, queryset):
-        """Restore deleted comments from backup."""
-        # Only process deleted comments
-        to_restore = queryset.filter(is_deleted=True)
-
-        restored_count = 0
-        no_backup_count = 0
-
-        for comment in to_restore:
-            try:
-                backup = ForumPostCommentContentBackup.objects.get(comment_id=comment.id)
-                with transaction.atomic():
-                    comment.content = backup.content
-                    comment.is_deleted = False
-                    comment.save(update_fields=["content", "is_deleted"])
-                    backup.delete()  # Remove backup after successful restore
-                restored_count += 1
-            except ForumPostCommentContentBackup.DoesNotExist:
-                no_backup_count += 1
-
-        not_deleted = queryset.filter(is_deleted=False).count()
-
-        messages = []
-        if restored_count:
-            messages.append(f"{restored_count} comments restored")
-        if no_backup_count:
-            messages.append(f"{no_backup_count} had no backup")
-        if not_deleted:
-            messages.append(f"{not_deleted} were not deleted")
-
-        if messages:
-            self.message_user(request, ". ".join(messages) + ".")
-        else:
-            self.message_user(request, "No comments to restore.", level="warning")
+        deleted = list(queryset.select_for_update(of=("self",)).filter(is_deleted=True).order_by("pk"))
+        backups = ForumPostCommentContentBackup.objects.select_for_update().in_bulk(c.pk for c in deleted)
+        restored = [comment for comment in deleted if comment.pk in backups]
+        for comment in restored:
+            comment.content = backups[comment.pk].content
+            comment.is_deleted = False
+        ForumPostComment.objects.bulk_update(restored, ["content", "is_deleted"])
+        ForumPostCommentContentBackup.objects.filter(pk__in=backups).delete()
+        for author_id, count in sorted(Counter(c.author_id for c in restored).items()):
+            increment_forum_post_comments_count(user_id=author_id, delta=count)
+        self.message_user(request, f"{len(restored)} comments restored. {len(deleted) - len(restored)} had no backup.")
 
 
 @admin.register(ForumPostLike)

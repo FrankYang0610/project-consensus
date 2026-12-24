@@ -1,36 +1,36 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { cn } from '@/lib/utils';
+import { useResource } from '@/hooks/use-resource';
 import { SiteNavigation } from '@/components/SiteNavigation';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '@/components/ui/card';
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/hooks/use-i18n';
-import { fetchSiteStats, type SiteStats } from '@/lib/api/site-stats';
+import { fetchSiteStat, type SiteStat } from '@/lib/api/site-stats';
 import Link from 'next/link';
+
+function Count({ name }: { name: SiteStat }) {
+  const { t, language } = useI18n();
+  const { data, error, retry } = useResource(name, init => fetchSiteStat(name, init));
+  return (
+    <div className="space-y-1" aria-live="polite">
+      <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+        {t(`about.stats.${name}`)}
+      </div>
+      {error ? (
+        <Button variant="outline" size="sm" onClick={retry}>{t('common.loadFailedRetry')}</Button>
+      ) : (
+        <div className="text-2xl font-semibold tabular-nums">{data?.toLocaleString(language) ?? '—'}</div>
+      )}
+    </div>
+  );
+}
 
 export default function AboutPage() {
   const { t } = useI18n();
-  const [stats, setStats] = useState<SiteStats | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    fetchSiteStats()
-      .then((data) => { if (!cancelled) { setStats(data); } })
-      .catch(() => { /* Fail silently; the stats block will fallback to placeholders */ });
-    return () => { cancelled = true; };
-  }, []);
-
-  const formatCount = (value: number | null | undefined): string => {
-    if (typeof value !== 'number' || Number.isNaN(value)) { return '—'; }
-    try { return value.toLocaleString(); } catch { return String(value); }
-  };
-
   return (
     <>
       <SiteNavigation />
-      <main className={cn('mx-auto max-w-5xl p-8 space-y-8')}>
+      <main className="mx-auto max-w-5xl p-8 space-y-8">
         <div className="space-y-2">
           <h1 className="text-4xl font-semibold tracking-tight">{t('about.title')}</h1>
           <p className="text-sm text-muted-foreground">{t('about.subtitle')}</p>
@@ -81,38 +81,10 @@ export default function AboutPage() {
           </CardHeader>
           <CardContent>
             <div className="grid gap-6 sm:grid-cols-2 md:grid-cols-4">
-              <div className="space-y-1">
-                <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  {t('about.stats.forumPosts')}
-                </div>
-                <div className="text-2xl font-semibold tabular-nums">
-                  {formatCount(stats?.forumPosts)}
-                </div>
-              </div>
-              <div className="space-y-1">
-                <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  {t('about.stats.courses')}
-                </div>
-                <div className="text-2xl font-semibold tabular-nums">
-                  {formatCount(stats?.courses)}
-                </div>
-              </div>
-              <div className="space-y-1">
-                <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  {t('about.stats.courseReviews')}
-                </div>
-                <div className="text-2xl font-semibold tabular-nums">
-                  {formatCount(stats?.courseReviews)}
-                </div>
-              </div>
-              <div className="space-y-1">
-                <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  {t('about.stats.teachers')}
-                </div>
-                <div className="text-2xl font-semibold tabular-nums">
-                  {formatCount(stats?.teachers)}
-                </div>
-              </div>
+              <Count name="forumPosts" />
+              <Count name="courses" />
+              <Count name="courseReviews" />
+              <Count name="teachers" />
             </div>
           </CardContent>
         </Card>

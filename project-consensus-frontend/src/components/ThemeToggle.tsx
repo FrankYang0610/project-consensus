@@ -1,7 +1,8 @@
 "use client";
 
 import { useTheme } from "next-themes";
-import { useEffect, useState } from "react";
+import { useHydrated } from "@/hooks/use-hydrated";
+import { useState } from "react";
 import { Laptop, Moon, Sun, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -15,9 +16,8 @@ import { cn } from "@/lib/utils";
 
 export function ThemeToggle() {
   const { theme, setTheme, resolvedTheme } = useTheme();
-  const [mounted, setMounted] = useState(false);
+  const mounted = useHydrated();
   const [open, setOpen] = useState(false);
-  useEffect(() => setMounted(true), []);
 
   const currentTheme = (theme ?? "system") as "system" | "light" | "dark";
   const effectiveTheme = currentTheme === "system" ? resolvedTheme : currentTheme;

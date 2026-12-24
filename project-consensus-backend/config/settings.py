@@ -52,8 +52,18 @@ if not ADMIN_URL.endswith("/"):
 # Comma-separated hostnames/IPs that this Django instance will serve.
 # Example: "127.0.0.1,localhost,api.example.com"
 ALLOWED_HOSTS = [h.strip() for h in env("ALLOWED_HOSTS", default="").split(",") if h.strip()]
-SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
-USE_X_FORWARDED_HOST = True
+# Trust forwarded headers only behind an ingress which overwrites client values.
+ON_RAILWAY = bool(os.environ.get("RAILWAY_ENVIRONMENT_ID"))
+if env.bool("TRUST_PROXY_HTTPS", default=ON_RAILWAY):
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+USE_X_FORWARDED_HOST = env.bool("USE_X_FORWARDED_HOST", default=False)
+TRUST_REAL_IP = env.bool("TRUST_REAL_IP", default=ON_RAILWAY)
+
+SECURE_SSL_REDIRECT = env.bool("SECURE_SSL_REDIRECT", default=not DEBUG)
+SECURE_REDIRECT_EXEMPT = [r"^api/health/$"]
+SECURE_HSTS_SECONDS = env.int("SECURE_HSTS_SECONDS", default=0 if DEBUG else 300)
+SECURE_HSTS_INCLUDE_SUBDOMAINS = env.bool("SECURE_HSTS_INCLUDE_SUBDOMAINS", default=False)
+SECURE_HSTS_PRELOAD = env.bool("SECURE_HSTS_PRELOAD", default=False)
 
 
 # Application definition
@@ -96,10 +106,14 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'accounts.middleware.ActiveAccountMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'auditlog.middleware.AuditlogMiddleware',  # Captures current user for audit logging
 ]
+
+if TRUST_REAL_IP:
+    MIDDLEWARE.insert(0, 'accounts.middleware.TrustedRealIPMiddleware')
 
 ROOT_URLCONF = 'config.urls'
 
@@ -196,15 +210,19 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "rest_framework.authentication.SessionAuthentication",
     ],
-    # Currently very high rate limit for testing, needs to be adjusted in production
+    # Only count forwarded hops when the deployment's proxy chain is known.
+    "NUM_PROXIES": env.int("TRUSTED_PROXY_COUNT", default=0),
     "DEFAULT_THROTTLE_RATES": {
-        "image_upload": "100/hour",  # Image upload rate limit: 100 per hour per IP.
-        "login": "100/minute",  # Login attempts: 100 per minute per IP
-        "register": "3000/hour",  # Registration: 3000 per hour per IP
-        "verification": "50/minute",  # Send verification code: 50 per minute per IP
-        "password_reset": "50/hour",  # Password reset request: 50 per hour per IP
-        "password_reset_confirm": "50/hour",  # Password reset confirm: 50 per hour per IP
-        "anon_sustained": "1000/hour",  # General anonymous user rate limit: 1000 per hour per IP
+        "directory_search": env("DIRECTORY_SEARCH_RATE", default="120/minute"),
+        "translation": env("TRANSLATION_RATE", default="120/hour"),
+        "image_upload": env("IMAGE_UPLOAD_RATE", default="100/hour"),
+        "login": env("LOGIN_RATE", default="10/minute"),
+        "password_change": env("PASSWORD_CHANGE_RATE", default="10/minute"),
+        "register": env("REGISTRATION_RATE", default="10/hour"),
+        "verification": env("VERIFICATION_RATE", default="5/minute"),
+        "password_reset": env("PASSWORD_RESET_RATE", default="10/hour"),
+        "password_reset_confirm": env("PASSWORD_RESET_CONFIRM_RATE", default="10/minute"),
+        "anon_sustained": "1000/hour",
     },
 }
 
@@ -239,16 +257,9 @@ EMAIL_USE_CELERY = env.bool('EMAIL_USE_CELERY', default=False)
 # Celery broker (Redis) - Required for async task processing
 CELERY_BROKER_URL = env('CELERY_BROKER_URL', default=None)
 
-if CELERY_BROKER_URL is None:
+if not CELERY_BROKER_URL and DEBUG:
     CELERY_BROKER_URL = "redis://localhost:6379/0"
-    warnings.warn(
-        "Using default Redis URL without password — intended for local development only. "
-        "For production, set CELERY_BROKER_URL in your environment with a secure password.",
-        RuntimeWarning,
-    )
 
-# Celery result backend (optional, for storing task results)
-# Use 'rpc://' for temporary results or Redis for persistent results
 CELERY_RESULT_BACKEND = env('CELERY_RESULT_BACKEND', default='rpc://')
 
 # Task serialization format (JSON is recommended for security)
@@ -309,6 +320,7 @@ if sys.platform == 'linux':
             "socket constants are unavailable on this system; "
             "continuing without TCP keepalive tuning.",
             RuntimeWarning,
+            stacklevel=2,
         )
 
 CELERY_BROKER_TRANSPORT_OPTIONS = _broker_transport_options
@@ -389,22 +401,15 @@ ALLOWED_IMAGE_HOSTS = [
 ]
 
 # ==================== Notifications (Redis + SSE) ====================
-# Master switch to enable/disable SSE real-time notifications
-# When disabled, the SSE stream endpoint returns 503 and clients fall back to polling on refresh
-# This helps reduce server CPU usage when real-time updates are not needed
+# Live notifications require ASGI. WSGI clients use the inbox and unread count.
 NOTIFICATIONS_SSE_ENABLED = env.bool("NOTIFICATIONS_SSE_ENABLED", default=False)
+NOTIFICATIONS_SSE_KEEPALIVE_SECONDS = env.int("NOTIFICATIONS_SSE_KEEPALIVE_SECONDS", default=15)
 
-# Redis URL used by notifications runtime (falls back to CELERY_BROKER_URL if unset)
-# Note: Uses database /1 (different from Celery's /0) to separate notification data from task queue data
+# Use a separate Redis namespace from Celery and Django cache.
 NOTIFICATIONS_REDIS_URL = env("NOTIFICATIONS_REDIS_URL", default=None)
 
-if NOTIFICATIONS_REDIS_URL is None:
+if not NOTIFICATIONS_REDIS_URL and DEBUG:
     NOTIFICATIONS_REDIS_URL = "redis://localhost:6379/1"
-    warnings.warn(
-        "Using default Redis URL without password — intended for local development only. "
-        "For production, set NOTIFICATIONS_REDIS_URL in your environment with a secure password.",
-        RuntimeWarning,
-    )
 
 # Redis connection settings for notifications runtime (separate from Celery's Redis config)
 NOTIFICATIONS_REDIS_SOCKET_TIMEOUT = env.float("NOTIFICATIONS_REDIS_SOCKET_TIMEOUT", default=1.0)
@@ -423,5 +428,7 @@ NOTIFICATIONS_REDIS_BACKLOG_SIZE = env.int("NOTIFICATIONS_REDIS_BACKLOG_SIZE", d
 # Supports any OpenAI-compatible provider: OpenAI, DeepSeek, Moonshot, etc.
 TRANSLATION_API_BASE = env("TRANSLATION_API_BASE", default="https://api.openai.com/v1")
 TRANSLATION_API_KEY = env("TRANSLATION_API_KEY", default="")
+TRANSLATION_TIMEOUT_SECONDS = env.float("TRANSLATION_TIMEOUT_SECONDS", default=20)
+TRANSLATION_MAX_CHARS = env.int("TRANSLATION_MAX_CHARS", default=20000)
 TRANSLATION_MODEL = env("TRANSLATION_MODEL", default="gpt-4o-mini")
 

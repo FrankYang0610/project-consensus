@@ -3,6 +3,16 @@ from __future__ import annotations
 import re
 from typing import Any, Iterable
 
+from django.db.models import Prefetch
+
+from teachers.models import Teacher
+
+
+def teacher_summaries():
+    # Other offerings choose the first non-shared teacher in this order.
+    teachers = Teacher.objects.only("id", "name", "avatar_url", "department").order_by("pk")
+    return Prefetch("teachers", queryset=teachers)
+
 
 # Common title prefixes that should be stripped from the beginning of teacher
 # names before deriving a sort key. This mirrors the logic used when

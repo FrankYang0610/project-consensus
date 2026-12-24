@@ -99,7 +99,7 @@ export interface CourseReview {
   term?: {                      // Course term
     year: number;
     semester: SemesterKey;
-  };
+  } | null;
   repliesCount?: number;        // Number of replies
 }
 

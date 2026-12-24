@@ -1,14 +1,11 @@
-import type {
-  PaginatedResponse,
-} from "@/types";
+import type { PaginatedResponse } from "@/types";
 import type { ForumPostComment } from "@/types/forum";
 import type {
   FetchForumCommentsParams,
   CreateForumCommentPayload,
-  UpdateForumCommentPayload,
   GetForumPostCommentPositionResponse,
 } from "@/types/api";
-import { apiGet, apiPost, apiPatch, apiDeleteVoid, HttpError } from "./api-utils";
+import { apiGet, apiPost, apiDeleteVoid, HttpError } from "./api-utils";
 
 export interface TranslatedForumComment {
   content: string;
@@ -57,8 +54,7 @@ export async function fetchForumCommentById(
     if (error instanceof HttpError && error.status === 404) {
       return null; // Missing comment is not an error
     }
-    console.error(`Failed to fetch forum comment ${commentId}:`, error);
-    return null;
+    throw error;
   }
 }
 
@@ -73,25 +69,6 @@ export async function createForumComment(
   init?: RequestInit
 ): Promise<ForumPostComment> {
   return apiPost<ForumPostComment>('/api/forum/comments/', payload, init);
-}
-
-/**
- * Update an existing forum comment
- * @param commentId - Comment UUID
- * @param payload - Comment update data
- * @param init - Optional fetch init options
- * @returns Updated forum comment
- */
-export async function updateForumComment(
-  commentId: string,
-  payload: UpdateForumCommentPayload,
-  init?: RequestInit
-): Promise<ForumPostComment> {
-  return apiPatch<ForumPostComment>(
-    `/api/forum/comments/${encodeURIComponent(commentId)}/`,
-    payload,
-    init
-  );
 }
 
 /**
@@ -157,6 +134,6 @@ export async function getForumCommentPosition(
   queryParams.set('commentId', commentId);
   queryParams.set('page_size', String(pageSize));
 
-  const url = `/api/forum/comments/position?${queryParams.toString()}`;
+  const url = `/api/forum/comments/position/?${queryParams.toString()}`;
   return apiGet<GetForumPostCommentPositionResponse>(url, init);
 }

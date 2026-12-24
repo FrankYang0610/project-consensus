@@ -1,6 +1,6 @@
 "use client";
 
-import * as React from "react";
+import { UserAvatar } from "@/components/Avatar";
 import Link from "next/link";
 import { Heart, Reply, Trash2, Languages } from "lucide-react";
 
@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/hooks/use-i18n";
 import { useApp } from "@/contexts/AppContext";
-import { sanitizeHtml } from "@/lib/html-utils";
+import { RichText } from '@/components/RichText';
 import { translateCourseReviewReply } from "@/lib/api/course";
 import { useTranslation } from "@/hooks/use-translation";
 
@@ -20,9 +20,10 @@ import type { CourseReviewReply } from "@/types";
 
 export interface CourseReviewReplyCardProps {
   reply: CourseReviewReply;
-  onLike?: (replyId: string) => void;
-  onReply?: (replyId: string) => void;
-  onDelete?: (replyId: string) => void;
+  onLike: () => void;
+  onReply: () => void;
+  onDelete: () => void;
+  pending: boolean;
   className?: string;
   replyToReply?: CourseReviewReply;  // The reply being replied to (if this is a nested reply)
 }
@@ -35,44 +36,21 @@ export function CourseReviewReplyCard({
   onLike,
   onReply,
   onDelete,
+  pending,
   className,
   replyToReply,
 }: CourseReviewReplyCardProps) {
   const { t, language } = useI18n();
   const { user } = useApp();
-  const [isDeleting, setIsDeleting] = React.useState(false);
   const { isTranslated, isTranslating, data: translatedReply, error: translateError, handleTranslate } = useTranslation(
     () => translateCourseReviewReply(reply.id, language),
-    language,
+    `${language}:${reply.id}:${reply.content}`,
   );
 
-  // Check if current user is the author of this anonymous reply
-  const isOwner = user?.id && String(user.id) === String(reply.author.id);
-  const canDelete = isOwner;
-  
-  // Derive display author name considering anonymity rules
-  const displayName = React.useMemo(() => {
-    if (reply.isAnonymous) {
-      if (isOwner) {
-        return `${reply.author.name} (${t("common.anonymous") || "Anonymous"})`;
-      } else {
-        return t("common.anonymous") || "Anonymous";
-      }
-    }
-    return reply.author.name;
-  }, [reply.author.name, reply.isAnonymous, isOwner, t]);
-
-  // Whether to show as anonymous (no link to profile)
-  const showAsAnonymous = reply.isAnonymous && !isOwner;
-
-  // Avatar initials fallback. Must be declared before any early return to respect hooks rules
-  const initials = React.useMemo(() => {
-    const name = (displayName || "?").trim();
-    if (!name) return "?";
-    const parts = name.split(/\s+/).filter(Boolean);
-    const text = parts.slice(0, 2).map((p) => p[0]?.toUpperCase() ?? "").join("");
-    return text || name[0]?.toUpperCase() || "?";
-  }, [displayName]);
+  const isOwner = user?.id === reply.author.id;
+  const displayName = !reply.isAnonymous ? reply.author.name : isOwner
+    ? t("common.anonymousWithId", { name: reply.author.name })
+    : t("common.anonymous");
 
   if (reply.isDeleted) {
     return (
@@ -82,59 +60,28 @@ export function CourseReviewReplyCard({
     );
   }
 
-  const handleLike = () => onLike?.(reply.id);
-  const handleReply = () => onReply?.(reply.id);
-
-  const handleDelete = async () => {
-    if (!onDelete || isDeleting) return;
-    setIsDeleting(true);
-    try {
-      // Await the callback in case it returns a Promise
-      await onDelete(reply.id);
-    } catch (err) {
-      // Optional: surface error to UI/logging with context
-      console.error('Failed to delete reply', reply.id, err);
-    } finally {
-      setIsDeleting(false);
-    }
-  };
-
   return (
     <Card className={cn("transition-all duration-200 hover:shadow-sm border-0 shadow-none py-2 gap-2", className)}>
       <CardContent className="px-2 py-0">
         <div className="flex items-start gap-2 group">
           {/* Avatar */}
           <div className="flex-shrink-0">
-            {showAsAnonymous ? (
-              <div className="w-7 h-7 rounded-full bg-muted flex items-center justify-center overflow-hidden">
-                <span className="text-xs font-medium text-muted-foreground">{initials}</span>
-              </div>
-            ) : (
-              <Link
-                href={`/user/${reply.author.id}`}
-                className="block rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-              >
-                <div className="w-7 h-7 rounded-full bg-primary/10 flex items-center justify-center overflow-hidden transition-transform duration-200 group-hover:scale-105 ring-0 group-hover:ring-2 group-hover:ring-primary/30">
-                  {reply.author.avatarUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={reply.author.avatarUrl} alt={reply.author.name} className="w-full h-full object-cover" />
-                  ) : (
-                    <span className="text-xs font-medium text-primary">{initials}</span>
-                  )}
-                </div>
-              </Link>
-            )}
+                <UserAvatar
+                  name={reply.author.name} avatarUrl={reply.author.avatarUrl}
+                  userId={reply.author.id} isAnonymous={reply.isAnonymous} size={28} className="size-7 text-xs"
+                />
           </div>
 
           {/* Content */}
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 mb-0.5">
-              {showAsAnonymous ? (
+              {reply.isAnonymous ? (
                 <span className="font-medium text-sm text-muted-foreground">
                   {displayName}
                 </span>
               ) : (
                 <Link
+                  prefetch={false}
                   href={`/user/${reply.author.id}`}
                   className="font-medium text-sm text-foreground group-hover:text-primary group-hover:underline underline-offset-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 >
@@ -152,22 +99,21 @@ export function CourseReviewReplyCard({
             {isTranslated && translateError ? (
               <p className="text-red-500 text-sm mb-0.5">{t(translateError)}</p>
             ) : (
-              <div
+              <RichText
                 className="prose prose-zinc dark:prose-invert max-w-none text-sm leading-relaxed mb-0.5"
-                dangerouslySetInnerHTML={{
-                  __html: isTranslated && translatedReply?.content
-                    ? sanitizeHtml(translatedReply.content)
-                    : sanitizeHtml(reply.content),
-                }}
+                content={isTranslated && translatedReply?.content ? translatedReply.content : reply.content}
               />
             )}
 
             {/* Actions */}
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={handleLike}
+                onClick={onLike}
+                aria-label={t("common.like")}
+                aria-pressed={!!reply.isLiked}
+                disabled={pending}
                 className={cn(
                   "h-7 px-1 text-xs",
                   reply.isLiked && "text-red-500 hover:text-red-600"
@@ -180,7 +126,8 @@ export function CourseReviewReplyCard({
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={handleReply}
+                onClick={onReply}
+                disabled={pending}
                 className="h-7 px-1 text-xs"
               >
                 <Reply className="w-3 h-3 mr-1" />
@@ -202,16 +149,16 @@ export function CourseReviewReplyCard({
                 {isTranslating ? t("post.translating") : isTranslated ? t("comment.showOriginal") : t("comment.translate")}
               </Button>
 
-              {canDelete && (
+              {isOwner && (
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={handleDelete}
-                  disabled={isDeleting}
+                  onClick={onDelete}
+                  disabled={pending}
                   className="h-7 px-1 text-xs text-destructive hover:text-destructive"
                 >
                   <Trash2 className="w-3 h-3 mr-1" />
-                  {isDeleting ? t("comment.deleting") : t("comment.delete")}
+                  {t("comment.delete")}
                 </Button>
               )}
             </div>

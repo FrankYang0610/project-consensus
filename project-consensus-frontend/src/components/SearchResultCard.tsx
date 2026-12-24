@@ -105,6 +105,7 @@ export function SearchResultCard({ result, className, highlight }: SearchResultC
 
   return (
     <Link
+      prefetch={false}
       href={result.url}
       className={cn(
         "block p-4 rounded-lg border transition-colors",

@@ -117,15 +117,15 @@ class WikiCategoryAdmin(admin.ModelAdmin):
         level = messages.WARNING if conflicts else messages.INFO
         self.message_user(request, base_message, level=level)
 
-    @admin.action(description='创建简体中文翻译 / Create zh-CN translation')
+    @admin.action(permissions=["add"], description='创建简体中文翻译 / Create zh-CN translation')
     def create_zh_cn_translation(self, request, queryset):
         self._create_translation(request, queryset, 'zh-CN')
 
-    @admin.action(description='创建繁體中文（香港）翻译 / Create zh-HK translation')
+    @admin.action(permissions=["add"], description='创建繁體中文（香港）翻译 / Create zh-HK translation')
     def create_zh_hk_translation(self, request, queryset):
         self._create_translation(request, queryset, 'zh-HK')
 
-    @admin.action(description='创建英文翻译 / Create English translation')
+    @admin.action(permissions=["add"], description='创建英文翻译 / Create English translation')
     def create_en_translation(self, request, queryset):
         self._create_translation(request, queryset, 'en')
 
@@ -311,7 +311,7 @@ class WikiPageAdmin(admin.ModelAdmin):
         level = messages.WARNING if (conflicts or category_fallbacks) else messages.INFO
         self.message_user(request, base_message, level=level)
 
-    @admin.action(description='发布选中的页面 / Publish selected pages')
+    @admin.action(permissions=["change"], description='发布选中的页面 / Publish selected pages')
     def publish_pages(self, request, queryset):
         """批量发布页面 / Bulk publish pages"""
         updated = queryset.update(status='published')
@@ -320,19 +320,19 @@ class WikiPageAdmin(admin.ModelAdmin):
             f'{updated} pages were successfully published.'
         )
 
-    @admin.action(description='创建简体中文翻译 / Create zh-CN translation')
+    @admin.action(permissions=["add"], description='创建简体中文翻译 / Create zh-CN translation')
     def create_zh_cn_translation(self, request, queryset):
         self._create_translation(request, queryset, 'zh-CN')
 
-    @admin.action(description='创建繁體中文（香港）翻译 / Create zh-HK translation')
+    @admin.action(permissions=["add"], description='创建繁體中文（香港）翻译 / Create zh-HK translation')
     def create_zh_hk_translation(self, request, queryset):
         self._create_translation(request, queryset, 'zh-HK')
 
-    @admin.action(description='创建英文翻译 / Create English translation')
+    @admin.action(permissions=["add"], description='创建英文翻译 / Create English translation')
     def create_en_translation(self, request, queryset):
         self._create_translation(request, queryset, 'en')
     
-    @admin.action(description='取消发布选中的页面 / Unpublish selected pages')
+    @admin.action(permissions=["change"], description='取消发布选中的页面 / Unpublish selected pages')
     def unpublish_pages(self, request, queryset):
         """批量取消发布页面 / Bulk unpublish pages"""
         updated = queryset.update(status='draft')

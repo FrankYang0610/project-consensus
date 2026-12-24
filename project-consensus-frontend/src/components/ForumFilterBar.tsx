@@ -37,16 +37,6 @@ export function ForumFilterBar({ className, initialSort, initialSearch, initialT
   const [tags, setTags] = React.useState<string[]>(initialTags ?? []);
   const onTagsChange = React.useCallback((next: string[]) => setTags(next), []);
 
-  // Sync internal state when initial props change
-  React.useEffect(() => {
-    setSort(initialSort ?? "default");
-  }, [initialSort]);
-  React.useEffect(() => {
-    setSearch(initialSearch ?? "");
-  }, [initialSearch]);
-  React.useEffect(() => {
-    setTags(initialTags ?? []);
-  }, [initialTags]);
 
   const clearAll = React.useCallback(() => {
     setSort("default");

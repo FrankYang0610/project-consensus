@@ -6,7 +6,9 @@ Provides serializers for WikiCategory and WikiPage models.
 
 from rest_framework import serializers
 from django.conf import settings
+from accounts.presentation import public_name
 from .models import WikiPage, WikiCategory
+from .permissions import can_view_drafts
 
 
 class WikiCategorySerializer(serializers.ModelSerializer):
@@ -41,11 +43,10 @@ class WikiCategorySerializer(serializers.ModelSerializer):
         返回该分类的其他语言版本
         Returns other language versions of this category
         """
-        mapping = self.context.get('translations_by_group') if hasattr(self, 'context') else None
+        mapping = self.context.get('translations_by_group')
         if mapping is not None:
             items = mapping.get(obj.translation_group, [])
             return [t for t in items if t.get('id') != obj.id]
-        from .models import WikiCategory
         translations = WikiCategory.objects.filter(
             translation_group=obj.translation_group
         ).exclude(id=obj.id).values('id', 'language', 'slug')
@@ -59,7 +60,11 @@ class WikiPageListSerializer(serializers.ModelSerializer):
     Simplified serializer for list views (without full content).
     Includes language support.
     """
-    author_name = serializers.CharField(source='author.username', read_only=True)
+    author_name = serializers.SerializerMethodField()
+
+    def get_author_name(self, obj):
+        return public_name(obj.author)
+
     category_name = serializers.CharField(source='category.name', read_only=True, allow_null=True)
     tags_list = serializers.SerializerMethodField()
     
@@ -101,7 +106,11 @@ class WikiPageDetailSerializer(serializers.ModelSerializer):
     Full serializer including page content for detail views.
     Includes language and translation information.
     """
-    author_name = serializers.CharField(source='author.username', read_only=True)
+    author_name = serializers.SerializerMethodField()
+
+    def get_author_name(self, obj):
+        return public_name(obj.author)
+
     category_name = serializers.CharField(source='category.name', read_only=True, allow_null=True)
     tags_list = serializers.SerializerMethodField()
     translations = serializers.SerializerMethodField()
@@ -140,47 +149,12 @@ class WikiPageDetailSerializer(serializers.ModelSerializer):
         返回该页面的其他语言版本
         Returns other language versions of this page
         """
-        translations = obj.get_translations().values(
-            'id', 'title', 'slug', 'language', 'status'
-        )
-        return list(translations)
+        translations = obj.get_translations()
+        request = self.context.get("request")
+        if not request or not can_view_drafts(request.user):
+            translations = translations.filter(status="published")
+        return list(translations.values("id", "title", "slug", "language", "status"))
     
-    def validate_title(self, value):
-        """验证标题不为空 / Validate title is not empty"""
-        if not value or not value.strip():
-            raise serializers.ValidationError("Title cannot be empty")
-        return value.strip()
-    
-    def validate_content(self, value):
-        """验证内容不为空 / Validate content is not empty"""
-        if not value or not value.strip():
-            raise serializers.ValidationError("Content cannot be empty")
-        return value
-    
-    def validate_slug(self, value):
-        """
-        验证 slug 在相同语言下的唯一性 / Validate slug uniqueness per language
-        
-        Checks if slug is unique for the same language, excluding the current instance during updates.
-        """
-        if not value:
-            return value
-        
-        # Get the instance being updated (if any)
-        instance = self.instance
-        language = self.initial_data.get('language') or settings.DEFAULT_CONTENT_LANGUAGE
-        
-        # Check if slug already exists for this language (excluding current instance)
-        queryset = WikiPage.objects.filter(slug=value, language=language)
-        if instance:
-            queryset = queryset.exclude(pk=instance.pk)
-        if queryset.exists():
-            raise serializers.ValidationError(
-                f"A page with this slug already exists for language '{language}'"
-            )
-
-        return value
-
 
 class WikiPageCreateUpdateSerializer(serializers.ModelSerializer):
     """
@@ -232,7 +206,7 @@ class WikiPageCreateUpdateSerializer(serializers.ModelSerializer):
         
         # Get the instance being updated (if any)
         instance = self.instance
-        language = self.initial_data.get('language') or settings.DEFAULT_CONTENT_LANGUAGE
+        language = self.initial_data.get('language', instance.language if instance else settings.DEFAULT_CONTENT_LANGUAGE)
         
         # Check if slug already exists for this language (excluding current instance)
         queryset = WikiPage.objects.filter(slug=value, language=language)
@@ -246,20 +220,3 @@ class WikiPageCreateUpdateSerializer(serializers.ModelSerializer):
         
         return value
     
-    def create(self, validated_data):
-        """
-        创建新的 Wiki 页面 / Create new wiki page
-        
-        Automatically sets the author from the request context.
-        """
-        # Author will be set by the view's perform_create method
-        return super().create(validated_data)
-    
-    def update(self, instance, validated_data):
-        """
-        更新 Wiki 页面 / Update wiki page
-        
-        Updates all provided fields.
-        """
-        return super().update(instance, validated_data)
-

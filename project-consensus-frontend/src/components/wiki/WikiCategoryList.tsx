@@ -1,4 +1,3 @@
-import React from 'react';
 import Link from 'next/link';
 import { fetchWikiCategories } from '@/lib/api/wiki';
 import type { LanguageCode } from '@/types/wiki';
@@ -18,7 +17,7 @@ export default async function WikiCategoryList({ language }: { language?: Langua
             <div className="text-xs text-neutral-400">{c.page_count}</div>
           </div>
           <div className="mt-2">
-            <Link href={`/wiki?category=${encodeURIComponent(c.slug)}${language ? `&language=${language}` : ''}`} className="text-sm text-blue-600 hover:underline">
+            <Link href={`/wiki?category=${encodeURIComponent(c.slug)}&language=${c.language}`} className="text-sm text-blue-600 hover:underline">
               View pages →
             </Link>
           </div>

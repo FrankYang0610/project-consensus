@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 /**
  * Custom hook for debouncing values
@@ -33,46 +33,4 @@ export function useDebounce<T>(value: T, delay: number = 500): T {
   }, [value, delay]);
 
   return debouncedValue;
-}
-
-/**
- * Custom hook for debouncing callback functions
- * Useful for preventing rapid consecutive function calls (e.g. API requests, button clicks)
- * 
- * @param callback - The function to debounce
- * @param delay - Delay in milliseconds (default: 300ms)
- * @returns Debounced version of the callback
- * 
- * @example
- * const debouncedSave = useDebounceCallback((data: FormData) => {
- *   saveAPI(data);
- * }, 500);
- * 
- * // Multiple rapid calls will only execute the last one after 500ms
- * debouncedSave(formData);
- */
-export function useDebounceCallback<Args extends unknown[], Return>(
-  callback: (...args: Args) => Return,
-  delay: number = 300
-): (...args: Args) => void {
-  const timeoutRef = useRef<NodeJS.Timeout | undefined>(undefined);
-  const callbackRef = useRef(callback);
-
-  // Keep callback ref up to date
-  callbackRef.current = callback;
-
-  return useCallback(
-    (...args: Args) => {
-      // Clear any pending timeout
-      if (timeoutRef.current) {
-        clearTimeout(timeoutRef.current);
-      }
-
-      // Set new timeout
-      timeoutRef.current = setTimeout(() => {
-        callbackRef.current(...args);
-      }, delay);
-    },
-    [delay]
-  );
 }

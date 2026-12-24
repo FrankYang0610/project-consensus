@@ -8,6 +8,11 @@ The documentation below also includes a lot of background knowledge on networkin
 
 ### Index
 
+#### Security and catalog review
+- [安全更新报告](./security-update.md) — Changes, code locations, regression coverage and residual risks.
+- [模拟迁移手册与测试结果](./simulated-migration.md) — Public checkout checks and the private, offline teacher rehearsal.
+- [生产合入计划](./production-plan.md) — Review gates, release order, verification and recovery.
+
 #### Background Knowledge
 - [CSRF](./CSRF.md) — What CSRF is, how CSRF tokens work, and how this project applies Django's CSRF middleware with frontend token echoing.
 - [Serializers, Views and Services](./SERIALIZERS-VIEWS-SERVICES.md) — Overview of serializer patterns, view conventions, and service layer architecture used across apps.
@@ -16,7 +21,8 @@ The documentation below also includes a lot of background knowledge on networkin
 - [Forum Posts and Comments](./FORUM-POSTS-AND-COMMENTS.md) — Data model and API behaviors for forum posts, comments, and related operations.
 - [Forum Posts Filtering](./FORUM-POSTS-FILTERING.md) — Query parameters and examples for server-side filtering and pagination of forum posts.
 - [Course Reviews and Replies](./COURSE-REVIEWS-AND-REPLIES.md) — Structure and endpoints for course reviews, ratings, and threaded replies.
-- [Teacher Searching](./TEACHER-SEARCHING.md) — Splink-based approximate matching and robust fallback for teacher search (name/department/tags).
+- [Teacher Searching](./TEACHER-SEARCHING.md) — Directory search, ranking and paging.
+- [Paginated lists](./README-INFINITE-LIST.md) — Filters, page ordering, cancellation and retry.
 - [API Errors](./API-ERRORS.md) — Standardized error formats, error codes, and recommended client handling strategies.
 
 #### Deployment Documentation

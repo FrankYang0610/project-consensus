@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { Avatar } from "@/components/Avatar";
 import Link from "next/link";
 import {
   BookOpen,
@@ -36,8 +37,10 @@ import {
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/hooks/use-i18n";
-import { useDebounceCallback } from "@/hooks/use-debounce";
-import { clamp, formatDateTimeDisplay, formatTerm, sortTerms, validateRating } from "@/lib/course-utils";
+import * as Slider from "@radix-ui/react-slider";
+import { StarRating } from "@/components/StarRating";
+import { formatTerm, sortTerms, validateRating } from "@/lib/course-utils";
+import { formatDateTimeDisplay } from "@/lib/time-utils";
 import type {
   SemesterKey,
   OtherTeacherCourse,
@@ -45,26 +48,9 @@ import type {
   CurriculumCollege,
   CurriculumSemester,
 } from "@/types";
-import { useRouter } from "next/navigation";
+import { localPath, webUrl } from "@/lib/links";
 import { voteCourse } from "@/lib/api/course";
 import { useApp } from "@/contexts/AppContext";
-
-/**
- * 投票状态 / Voting state
- */
-export interface VotingState {
-  userVote: 'recommend' | 'notRecommend' | null;
-  recommendCount: number;
-  notRecommendCount: number;
-}
-
-/**
- * 投票动作 / Voting action
- */
-export type VotingAction =
-  | { type: 'TOGGLE_VOTE'; voteType: 'recommend' | 'notRecommend' }
-  | { type: 'RESET_VOTES'; recommendCount: number; notRecommendCount: number; userVote?: 'recommend' | 'notRecommend' | null };
-
 /**
  * 课程详情卡片过滤器状态 / Filter state for course detail reviews
  */
@@ -83,7 +69,6 @@ export interface FilterCallbacks {
   onTermsChange: (selected: Record<string, boolean>) => void;
   onRatingChange: (min: number, max: number) => void;
   onApplyFilters: () => void;
-  onFilteredCountUpdate?: (filteredCount: number) => void;
 }
 
 /**
@@ -130,8 +115,9 @@ export interface CourseDetailCardProps {
   className?: string;
   curriculum?: CurriculumCollege[];
   // Filter-related props
-  filterState?: FilterState;
-  filterCallbacks?: FilterCallbacks;
+  filteredReviewsCount: number | null;
+  filterState: FilterState;
+  filterCallbacks: FilterCallbacks;
   // Other teachers teaching the same course
   otherTeacherCourses?: OtherTeacherCourse[];
   // Current user's vote (detail only)
@@ -140,94 +126,7 @@ export interface CourseDetailCardProps {
   userHasReview?: boolean | null;
 }
 
-// Voting state reducer
-// Note: This reducer is now primarily used for optimistic updates and server sync.
-// The server is the source of truth for vote counts to prevent race conditions.
-function votingReducer(state: VotingState, action: VotingAction): VotingState {
-  switch (action.type) {
-    case 'TOGGLE_VOTE': {
-      // Optimistic update: predict the next state locally for immediate UI feedback
-      const { voteType } = action;
 
-      if (state.userVote === voteType) {
-        // Remove existing vote (optimistic)
-        return {
-          userVote: null,
-          recommendCount: voteType === 'recommend'
-            ? Math.max(0, state.recommendCount - 1)
-            : state.recommendCount,
-          notRecommendCount: voteType === 'notRecommend'
-            ? Math.max(0, state.notRecommendCount - 1)
-            : state.notRecommendCount,
-        };
-      } else {
-        // Change or add vote (optimistic)
-        let newRecommendCount = state.recommendCount;
-        let newNotRecommendCount = state.notRecommendCount;
-
-        // Remove previous vote if exists
-        if (state.userVote === 'recommend') {
-          newRecommendCount = Math.max(0, newRecommendCount - 1);
-        } else if (state.userVote === 'notRecommend') {
-          newNotRecommendCount = Math.max(0, newNotRecommendCount - 1);
-        }
-
-        // Add new vote
-        if (voteType === 'recommend') {
-          newRecommendCount++;
-        } else {
-          newNotRecommendCount++;
-        }
-
-        return {
-          userVote: voteType,
-          recommendCount: newRecommendCount,
-          notRecommendCount: newNotRecommendCount,
-        };
-      }
-    }
-    case 'RESET_VOTES': {
-      // Server sync: always use server-provided counts as source of truth
-      return {
-        userVote: action.userVote ?? null,
-        recommendCount: action.recommendCount,
-        notRecommendCount: action.notRecommendCount,
-      };
-    }
-    default:
-      return state;
-  }
-}
-
-// Types moved to '@/types'
-
-// Utility Functions moved to '@/lib/course-utils'
-
-/**
- * Star rating: maps 0–10 score to 0–5 stars with half-fill steps
- */
-function StarRating({ score10 }: { score10: number }) {
-  const safeScore = validateRating(score10);
-  const score5 = safeScore / 2;
-  return (
-    <div className="flex items-center gap-1" aria-label={`rating-${safeScore}`}>
-      {Array.from({ length: 5 }).map((_, index) => {
-        // Quantize each star fill to 0, 50%, or 100%
-        const raw = clamp(score5 - index, 0, 1);
-        const halfStep = Math.round(raw * 2) / 2;
-        const fillPercent = halfStep * 100;
-        return (
-          <div key={index} className="relative w-4 h-4" aria-hidden>
-            <Star className="absolute inset-0 w-4 h-4 text-muted-foreground/60" />
-            <div className="absolute inset-0 overflow-hidden" style={{ width: `${fillPercent}%` }}>
-              <Star className="w-4 h-4 text-yellow-500" />
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
 
 /**
  * Metadata row component for key-value pairs
@@ -246,32 +145,268 @@ function MetaRow({ label, value }: { label: string; value?: React.ReactNode }) {
  * Handles both URL and initials from backend
  */
 function TeacherAvatar({ name, avatarUrl }: { name: string; avatarUrl?: string }) {
-  // Check if avatarUrl is a full URL or initials from backend
-  const isUrl = avatarUrl?.startsWith('http://') || avatarUrl?.startsWith('https://');
-  
-  const initials = React.useMemo(() => {
-    if (avatarUrl && !isUrl) {
-      // Backend already provided initials (e.g., "WYW")
-      return avatarUrl;
-    }
-    // Fallback: calculate initials from name
-    if (!name || typeof name !== 'string') return '?';
-    const trimmedName = name.trim();
-    if (!trimmedName) return '?';
+  return <Avatar name={name} src={avatarUrl} initialsLength={2} size={36} className="size-9 text-xs" />;
+}
 
-    const parts = trimmedName.split(/\s+/).filter(Boolean);
-    const initialsText = parts.slice(0, 2).map(p => p[0]?.toUpperCase() ?? "").join("");
-    return initialsText || trimmedName[0]?.toUpperCase() || "?";
-  }, [name, avatarUrl, isUrl]);
+function CourseLinksSection({ courseHomepageUrl, syllabusUrl }: Pick<CourseDetailCardProps, "courseHomepageUrl" | "syllabusUrl">) {
+  const { t } = useI18n();
+  const homepage = webUrl(courseHomepageUrl);
+  const syllabus = webUrl(syllabusUrl);
+  return (
+    <div>
+      <h3 className="text-base font-semibold mb-4 flex items-center gap-2">
+        <BookOpen className="w-5 h-5" /> {t("courses.detail.courseLinks")}
+      </h3>
+      <div className="space-y-3">
+        {/* Course Homepage */}
+        {homepage ? (
+          <a
+            href={homepage.href}
+            target="_blank" rel="noopener noreferrer"
+            className="flex items-center gap-3 p-4 rounded-lg border bg-primary/5 text-primary hover:bg-primary/10 transition-colors"
+          >
+            <BookOpen className="w-5 h-5" />
+            <div>
+              <div className="font-medium">{t("courses.detail.courseHomepage")}</div>
+              <div className="text-xs opacity-80">{t("courses.detail.visitOfficialPage")}</div>
+            </div>
+          </a>
+        ) : (
+          <div className="flex items-center gap-3 p-4 rounded-lg border bg-muted/30 text-muted-foreground">
+            <BookOpen className="w-5 h-5" />
+            <div>
+              <div className="font-medium">{t("courses.detail.courseHomepage")}</div>
+              <div className="text-xs opacity-80">{t("courses.detail.noLinkAvailable")}</div>
+            </div>
+          </div>
+        )}
+
+        {/* Course Syllabus */}
+        {syllabus ? (
+          <a
+            href={syllabus.href}
+            target="_blank" rel="noopener noreferrer"
+            className="flex items-center gap-3 p-4 rounded-lg border bg-primary/5 text-primary hover:bg-primary/10 transition-colors"
+          >
+            <FileText className="w-5 h-5" />
+            <div>
+              <div className="font-medium">{t("courses.detail.syllabus")}</div>
+              <div className="text-xs opacity-80">{t("courses.detail.viewDetailedSyllabus")}</div>
+            </div>
+          </a>
+        ) : (
+          <div className="flex items-center gap-3 p-4 rounded-lg border bg-muted/30 text-muted-foreground">
+            <FileText className="w-5 h-5" />
+            <div>
+              <div className="font-medium">{t("courses.detail.syllabus")}</div>
+              <div className="text-xs opacity-80">{t("courses.detail.noLinkAvailable")}</div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function CurriculumPlanButton({ curriculum }: { curriculum: CurriculumCollege[] }) {
+  const { t } = useI18n();
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="sm" variant="outline" className="gap-1">
+          <GraduationCap className="w-4 h-4" /> {t("courses.detail.curriculumPlan.button")}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent>
+        {curriculum.map((college) => (
+          <DropdownMenuSub key={college.id}>
+            <DropdownMenuSubTrigger>{college.name}</DropdownMenuSubTrigger>
+            <DropdownMenuSubContent>
+              {college.majors.map((major) => (
+                <DropdownMenuSub key={major.id}>
+                  <DropdownMenuSubTrigger>{major.name}</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent>
+                    {major.semesters.map((sem: CurriculumSemester) => {
+                      const page = webUrl(sem.url);
+                const route = localPath(sem.url);
+                const levelKey = sem.yearLevel ?? 'y1';
+                      const label = `${t('courses.detail.curriculumPlan.cohortDisplay', { year: sem.year })} ${t(`courses.detail.curriculumPlan.yearLevel.${levelKey}`)} ${t(`courses.detail.curriculumPlan.semesterShort.${sem.semester}`)}`;
+                      return (
+                        <DropdownMenuItem key={sem.id} disabled={!page && !route} className="text-sm" asChild>
+                    {page ? <a href={page.href} target="_blank" rel="noopener noreferrer">{label}</a>
+                      : route ? <Link href={sem.url}>{label}</Link> : <span>{label}</span>}
+                  </DropdownMenuItem>
+                      );
+                    })}
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              ))}
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function SortDropdown({ value, onValueChange }: { value: string; onValueChange: (value: string) => void }) {
+  const { t } = useI18n();
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="sm" className="h-8 text-xs">
+          {t(`courses.detail.reviews.sort.options.${value}`)}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent>
+        <DropdownMenuRadioGroup value={value} onValueChange={onValueChange}>
+          {[
+            "mostLiked",
+            "newestCreated",
+            "oldestCreated",
+            "newestUpdated",
+            "oldestUpdated",
+            "ratingHighToLow",
+            "ratingLowToHigh",
+          ].map((key) => (
+            <DropdownMenuRadioItem key={key} value={key} className="text-xs">
+              {t(`courses.detail.reviews.sort.options.${key}`)}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function TermsDropdown({
+  terms,
+  format,
+  selected,
+  onSelectionChange
+}: {
+  terms: Array<{ year: number; semester: SemesterKey }>;
+  format: (tm: { year: number; semester: SemesterKey }) => string;
+  selected: Record<string, boolean>;
+  onSelectionChange: (selected: Record<string, boolean>) => void;
+}) {
+  const { t } = useI18n();
+
+  const selectedKey = React.useMemo(() => {
+    const entry = Object.entries(selected).find(([, v]) => v);
+    return entry ? entry[0] : undefined;
+  }, [selected]);
 
   return (
-    <div className="h-9 w-9 rounded-full bg-muted inline-flex items-center justify-center overflow-hidden">
-      {isUrl ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={avatarUrl} alt={name} className="h-full w-full object-cover" />
-      ) : (
-        <span className="text-xs text-muted-foreground font-medium">{initials}</span>
-      )}
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="sm" className="h-8 text-xs">
+          {selectedKey ? format({ year: Number(selectedKey.split('-')[0]), semester: selectedKey.split('-')[1] as SemesterKey }) : t("courses.detail.reviews.term.select")}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent className="max-h-64 overflow-auto">
+        <DropdownMenuRadioGroup
+          value={selectedKey ?? ""}
+          onValueChange={(value) => {
+            if (!value) {
+              // Clear selection (no term filter)
+              onSelectionChange({});
+            } else {
+              onSelectionChange({ [value]: true });
+            }
+          }}
+        >
+          {/* Clear selection / All terms */}
+          <DropdownMenuRadioItem key="__all__" value="" className="text-xs">
+            {t("courses.detail.reviews.term.all")}
+          </DropdownMenuRadioItem>
+          {terms.map((tm) => {
+            const value = `${tm.year}-${tm.semester}`;
+            return (
+              <DropdownMenuRadioItem key={value} value={value} className="text-xs">
+                {format(tm)}
+              </DropdownMenuRadioItem>
+            );
+          })}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function RatingSlider({ minVal, maxVal, onRangeChange }: {
+  minVal: number;
+  maxVal: number;
+  onRangeChange: (min: number, max: number) => void;
+}) {
+  const { t } = useI18n();
+  const [range, setRange] = React.useState([minVal, maxVal]);
+  return (
+    <div className="flex items-center gap-2 w-full text-xs tabular-nums">
+      <span>{range[0].toFixed(1)}</span>
+      <Slider.Root
+        className="relative flex w-full h-5 items-center select-none touch-none cursor-pointer"
+        min={0} max={10} step={0.1} minStepsBetweenThumbs={1} value={range}
+        onValueChange={setRange} onValueCommit={([min, max]) => onRangeChange(min, max)}
+      >
+        <Slider.Track className="relative grow h-1 rounded bg-muted-foreground/25">
+          <Slider.Range className="absolute h-full bg-primary rounded" />
+        </Slider.Track>
+        {["min", "max"].map(bound => (
+          <Slider.Thumb
+            key={bound} aria-label={t(`courses.detail.reviews.rating.${bound}`)}
+            className="block h-4 w-4 rounded-full bg-primary border-2 border-background shadow-sm"
+          />
+        ))}
+      </Slider.Root>
+      <span>{range[1].toFixed(1)}</span>
+    </div>
+  );
+}
+
+function VoteButtons({ courseId, userVote, rating }: Pick<CourseDetailCardProps, "courseId" | "rating" | "userVote">) {
+  const { t } = useI18n();
+  const { isLoggedIn, openLoginModal } = useApp();
+  const [vote, setVote] = React.useState({ ...rating, userVote });
+  const [saving, setSaving] = React.useState(false);
+  const [failed, setFailed] = React.useState(false);
+
+  // Voting toggles the existing vote. Coalescing two clicks would change the outcome.
+  async function cast(type: "recommend" | "notRecommend") {
+    if (!isLoggedIn) return openLoginModal();
+    setSaving(true);
+    setFailed(false);
+    try {
+      const next = await voteCourse(courseId, type);
+      setVote({ ...rating, ...next.rating, userVote: next.userVote });
+    } catch {
+      setFailed(true);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap gap-2">
+      {(["recommend", "notRecommend"] as const).map(type => {
+        const Icon = type === "recommend" ? ThumbsUp : ThumbsDown;
+        const selected = vote.userVote === type;
+        const label = t(`courses.detail.${type}`);
+        return (
+          <Button
+            key={type} size="sm" className="gap-1.5" disabled={saving}
+            aria-label={label} aria-pressed={selected} onClick={() => cast(type)}
+            variant={selected ? (type === "recommend" ? "default" : "destructive") : "outline"}
+          >
+            <Icon className="w-4 h-4" />
+            <span className="hidden sm:inline">{label}</span>
+            <span className={cn("px-1.5 py-0.5 rounded text-xs font-medium", selected ? "bg-white/20" : "bg-muted")}>
+              {vote[`${type}Count`] ?? 0}
+            </span>
+          </Button>
+        );
+      })}
+      {failed && <span role="alert" className="text-sm text-destructive">{t("courses.detail.voteFailed")}</span>}
     </div>
   );
 }
@@ -296,637 +431,21 @@ export function CourseDetailCard({
   syllabusUrl,
   className,
   filterState,
+  filteredReviewsCount,
   filterCallbacks,
-  otherTeacherCourses,
+  otherTeacherCourses = [],
   aiSummary,
   curriculum,
   userVote,
   userHasReview,
 }: CourseDetailCardProps) {
   const { t, language } = useI18n();
-  const router = useRouter();
   const { isLoggedIn, openLoginModal } = useApp();
+  const orderedTerms = React.useMemo(() => sortTerms(terms?.length ? terms : [term]), [terms, term]);
+  const safeRating = validateRating(rating.score);
+  const courseLinksOnLeft = otherTeacherCourses.length < 3;
+  const courseLinks = <CourseLinksSection courseHomepageUrl={courseHomepageUrl} syllabusUrl={syllabusUrl} />;
 
-  // Interactive voting state using useReducer to avoid race conditions
-  const [votingState, dispatchVoting] = React.useReducer(votingReducer, {
-    userVote: userVote ?? null,
-    recommendCount: rating.recommendCount ?? 0,
-    notRecommendCount: rating.notRecommendCount ?? 0,
-  });
-
-  // Track server state to prevent flickering and handle rollbacks
-  const serverStateRef = React.useRef({
-    userVote: userVote ?? null,
-    recommendCount: rating.recommendCount ?? 0,
-    notRecommendCount: rating.notRecommendCount ?? 0,
-  });
-
-  // Request counter to ignore outdated responses
-  const requestCounterRef = React.useRef(0);
-
-  // Reset voting state when rating props change
-  React.useEffect(() => {
-    const newState = {
-      userVote: userVote ?? null,
-      recommendCount: rating.recommendCount ?? 0,
-      notRecommendCount: rating.notRecommendCount ?? 0,
-    };
-    serverStateRef.current = newState;
-    dispatchVoting({
-      type: 'RESET_VOTES',
-      ...newState,
-    });
-  }, [rating.recommendCount, rating.notRecommendCount, userVote]);
-
-  // State for filtered review count
-  const [filteredReviewsCount, setFilteredReviewsCount] = React.useState(rating.reviewsCount);
-
-  // Default filter state; use defaults if parent does not provide
-  const [internalFilterState, setInternalFilterState] = React.useState<FilterState>({
-    sort: "mostLiked",
-    selectedTerms: {},
-    ratingMin: 0,
-    ratingMax: 10,
-  });
-
-  // Use external state or internal defaults
-  const currentFilterState = filterState ?? internalFilterState;
-
-  // Listen for external review count changes
-  React.useEffect(() => {
-    setFilteredReviewsCount(rating.reviewsCount);
-  }, [rating.reviewsCount]);
-
-  // Default callbacks; if parent does not provide them, manage internal state
-  const defaultCallbacks: FilterCallbacks = React.useMemo(() => ({
-    onSortChange: (value: string) => {
-      if (filterCallbacks?.onSortChange) {
-        filterCallbacks.onSortChange(value);
-      } else {
-        setInternalFilterState(prev => ({ ...prev, sort: value }));
-      }
-    },
-    onTermsChange: (selected: Record<string, boolean>) => {
-      if (filterCallbacks?.onTermsChange) {
-        filterCallbacks.onTermsChange(selected);
-      } else {
-        setInternalFilterState(prev => ({ ...prev, selectedTerms: selected }));
-      }
-    },
-    onRatingChange: (min: number, max: number) => {
-      if (filterCallbacks?.onRatingChange) {
-        filterCallbacks.onRatingChange(min, max);
-      } else {
-        setInternalFilterState(prev => ({ ...prev, ratingMin: min, ratingMax: max }));
-      }
-    },
-    onApplyFilters: () => {
-      if (filterCallbacks?.onApplyFilters) {
-        filterCallbacks.onApplyFilters();
-      } else {
-        // Default apply-filter logic - simulate filtered result
-        const mockFilteredCount = Math.floor(rating.reviewsCount * (0.6 + Math.random() * 0.4));
-        setFilteredReviewsCount(mockFilteredCount);
-      }
-    },
-    onFilteredCountUpdate: (filteredCount: number) => {
-      if (filterCallbacks?.onFilteredCountUpdate) {
-        filterCallbacks.onFilteredCountUpdate(filteredCount);
-      } else {
-        // Only update internal state if parent doesn't handle it
-        setFilteredReviewsCount(filteredCount);
-      }
-    },
-  }), [filterCallbacks, rating.reviewsCount]);
-
-  const currentCallbacks = filterCallbacks ?? defaultCallbacks;
-
-  /**
-   * Debounced server request for voting
-   * This prevents rapid consecutive API calls and reduces server load
-   */
-  const sendVoteToServer = useDebounceCallback(
-    async (courseId: string, voteType: 'recommend' | 'notRecommend', requestId: number) => {
-      try {
-        // Server request - this is the source of truth
-        const res = await voteCourse(courseId, voteType);
-
-        // Only update if this is still the latest request (prevent race conditions)
-        if (requestId === requestCounterRef.current) {
-          const newServerState = {
-            recommendCount: res.rating.recommendCount,
-            notRecommendCount: res.rating.notRecommendCount,
-            userVote: res.userVote,
-          };
-
-          // Update server state ref
-          serverStateRef.current = newServerState;
-
-          // Sync with server response
-          dispatchVoting({
-            type: 'RESET_VOTES',
-            ...newServerState,
-          });
-        }
-      } catch (e) {
-        console.error('Vote request failed', e);
-
-        // Only rollback if this is still the latest request
-        if (requestId === requestCounterRef.current) {
-          // Rollback to last known server state
-          dispatchVoting({
-            type: 'RESET_VOTES',
-            ...serverStateRef.current,
-          });
-        }
-      }
-    },
-    300 // 300ms debounce delay
-  );
-
-  /**
-   * Handle user voting interaction with optimistic updates and debounced server sync
-   *
-   * Flow:
-   * 1. Immediate optimistic update for instant UI feedback
-   * 2. Debounced server request (300ms) to prevent rapid consecutive calls
-   * 3. On success: sync with server response (source of truth)
-   * 4. On failure: rollback to last known server state
-   *
-   * Benefits:
-   * - Instant UI feedback (no perceived delay)
-   * - Reduced server load (debounced requests)
-   * - No UI flickering (smart state management)
-   * - Race condition handling (request counter)
-   */
-  const handleVote = React.useCallback((voteType: 'recommend' | 'notRecommend') => {
-    if (!isLoggedIn) {
-      openLoginModal();
-      return;
-    }
-
-    // Increment request counter for race condition handling
-    requestCounterRef.current += 1;
-    const currentRequestId = requestCounterRef.current;
-
-    // Optimistic update for immediate UI feedback
-    dispatchVoting({ type: 'TOGGLE_VOTE', voteType });
-
-    // Debounced server request
-    sendVoteToServer(courseId, voteType, currentRequestId);
-  }, [isLoggedIn, openLoginModal, sendVoteToServer, courseId]);
-
-  // Sort terms by year and semester (most recent first)
-  const orderedTerms = React.useMemo(() => {
-    const source = terms && terms.length > 0 ? terms : [term];
-    return sortTerms(source);
-  }, [terms, term]);
-
-  const safeRating = React.useMemo(() => validateRating(rating.score), [rating.score]);
-
-  // Teacher data processing
-  const primaryTeacher = React.useMemo(() => teachers?.[0] ?? null, [teachers]);
-  const hasOtherTeachers = React.useMemo(() =>
-    otherTeacherCourses && otherTeacherCourses.length > 0,
-    [otherTeacherCourses]
-  );
-
-  // Adaptive layout: calculate content weight to balance columns
-  const leftContentWeight = React.useMemo(() => {
-    let weight = 1; // Base teacher section
-    if (hasOtherTeachers) weight += (otherTeacherCourses?.length ?? 0) * 0.6; // Each additional teacher
-    return weight;
-  }, [hasOtherTeachers, otherTeacherCourses?.length]);
-
-  const rightContentWeight = React.useMemo(() => {
-    return 2.3; // Course info (1.5) + AI Summary (0.8)
-  }, []);
-
-  // Course links go to the lighter side for balance
-  const courseLinksOnLeft = leftContentWeight < rightContentWeight;
-
-  /**
-   * Reusable course links section component
-   */
-  const CourseLinksSection = React.useCallback(() => (
-    <div>
-      <h3 className="text-base font-semibold mb-4 flex items-center gap-2">
-        <BookOpen className="w-5 h-5" /> {t("courses.detail.courseLinks")}
-      </h3>
-      <div className="space-y-3">
-        {/* Course Homepage */}
-        {courseHomepageUrl ? (
-          <Link
-            href={courseHomepageUrl}
-            target="_blank"
-            className="flex items-center gap-3 p-4 rounded-lg border bg-primary/5 text-primary hover:bg-primary/10 transition-colors"
-          >
-            <BookOpen className="w-5 h-5" />
-            <div>
-              <div className="font-medium">{t("courses.detail.courseHomepage")}</div>
-              <div className="text-xs opacity-80">{t("courses.detail.visitOfficialPage")}</div>
-            </div>
-          </Link>
-        ) : (
-          <div className="flex items-center gap-3 p-4 rounded-lg border bg-muted/30 text-muted-foreground">
-            <BookOpen className="w-5 h-5" />
-            <div>
-              <div className="font-medium">{t("courses.detail.courseHomepage")}</div>
-              <div className="text-xs opacity-80">{t("courses.detail.noLinkAvailable")}</div>
-            </div>
-          </div>
-        )}
-
-        {/* Course Syllabus */}
-        {syllabusUrl ? (
-          <Link
-            href={syllabusUrl}
-            target="_blank"
-            className="flex items-center gap-3 p-4 rounded-lg border bg-primary/5 text-primary hover:bg-primary/10 transition-colors"
-          >
-            <FileText className="w-5 h-5" />
-            <div>
-              <div className="font-medium">{t("courses.detail.syllabus")}</div>
-              <div className="text-xs opacity-80">{t("courses.detail.viewDetailedSyllabus")}</div>
-            </div>
-          </Link>
-        ) : (
-          <div className="flex items-center gap-3 p-4 rounded-lg border bg-muted/30 text-muted-foreground">
-            <FileText className="w-5 h-5" />
-            <div>
-              <div className="font-medium">{t("courses.detail.syllabus")}</div>
-              <div className="text-xs opacity-80">{t("courses.detail.noLinkAvailable")}</div>
-            </div>
-          </div>
-        )}
-      </div>
-    </div>
-  ), [courseHomepageUrl, syllabusUrl, t]);
-
-  /**
-   * 所属培养方案按钮（三级下拉：学院 → 专业 → 学期）
-   */
-  const CurriculumPlanButton = React.useCallback(() => {
-    const data = Array.isArray(curriculum) ? curriculum : [];
-
-    const goTo = (url: string) => {
-      if (typeof window !== 'undefined' && /^https?:\/\//i.test(url)) {
-        window.open(url, '_blank', 'noopener,noreferrer');
-      } else {
-        router.push(url);
-      }
-    };
-
-    return (
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button size="sm" variant="outline" className="gap-1">
-            <GraduationCap className="w-4 h-4" /> {t("courses.detail.curriculumPlan.button")}
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent>
-          {data.map((college) => (
-            <DropdownMenuSub key={college.id}>
-              <DropdownMenuSubTrigger>{college.name}</DropdownMenuSubTrigger>
-              <DropdownMenuSubContent>
-                {college.majors.map((major) => (
-                  <DropdownMenuSub key={major.id}>
-                    <DropdownMenuSubTrigger>{major.name}</DropdownMenuSubTrigger>
-                    <DropdownMenuSubContent>
-                      {major.semesters.map((sem: CurriculumSemester) => {
-                        const levelKey = sem.yearLevel ?? 'y1';
-                        const label = `${t('courses.detail.curriculumPlan.cohortDisplay', { year: sem.year })} ${t(`courses.detail.curriculumPlan.yearLevel.${levelKey}`)} ${t(`courses.detail.curriculumPlan.semesterShort.${sem.semester}`)}`;
-                        return (
-                          <DropdownMenuItem
-                            key={sem.id}
-                            onSelect={(e) => {
-                              e.preventDefault();
-                              goTo(sem.url);
-                            }}
-                            className="text-sm"
-                          >
-                            {label}
-                          </DropdownMenuItem>
-                        );
-                      })}
-                    </DropdownMenuSubContent>
-                  </DropdownMenuSub>
-                ))}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    );
-  }, [router, t, curriculum]);
-
-  /**
-   * Reviews filters inline components
-   */
-  function SortDropdown({ value, onValueChange }: { value: string; onValueChange: (value: string) => void }) {
-    return (
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="outline" size="sm" className="h-8 text-xs">
-            {t(`courses.detail.reviews.sort.options.${value}`)}
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent>
-          <DropdownMenuRadioGroup value={value} onValueChange={onValueChange}>
-            {[
-              "mostLiked",
-              "newestCreated",
-              "oldestCreated",
-              "newestUpdated",
-              "oldestUpdated",
-              "ratingHighToLow",
-              "ratingLowToHigh",
-            ].map((key) => (
-              <DropdownMenuRadioItem key={key} value={key} className="text-xs">
-                {t(`courses.detail.reviews.sort.options.${key}`)}
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    );
-  }
-
-  function TermsDropdown({
-    terms,
-    format,
-    selected,
-    onSelectionChange
-  }: {
-    terms: Array<{ year: number; semester: SemesterKey }>;
-    format: (tm: { year: number; semester: SemesterKey }) => string;
-    selected: Record<string, boolean>;
-    onSelectionChange: (selected: Record<string, boolean>) => void;
-  }) {
-    const [open, setOpen] = React.useState<boolean>(false);
-
-    const selectedKey = React.useMemo(() => {
-      const entry = Object.entries(selected).find(([, v]) => v);
-      return entry ? entry[0] : undefined;
-    }, [selected]);
-
-    return (
-      <DropdownMenu open={open} onOpenChange={setOpen}>
-        <DropdownMenuTrigger asChild>
-          <Button variant="outline" size="sm" className="h-8 text-xs">
-            {selectedKey ? format({ year: Number(selectedKey.split('-')[0]), semester: selectedKey.split('-')[1] as SemesterKey }) : t("courses.detail.reviews.term.select")}
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent className="max-h-64 overflow-auto">
-          <DropdownMenuRadioGroup
-            value={selectedKey ?? ""}
-            onValueChange={(value) => {
-              if (!value) {
-                // Clear selection (no term filter)
-                onSelectionChange({});
-              } else {
-                onSelectionChange({ [value]: true });
-              }
-            }}
-          >
-            {/* Clear selection / All terms */}
-            <DropdownMenuRadioItem key="__all__" value="" className="text-xs">
-              {t("courses.detail.reviews.term.all")}
-            </DropdownMenuRadioItem>
-            {terms.map((tm) => {
-              const value = `${tm.year}-${tm.semester}`;
-              return (
-                <DropdownMenuRadioItem key={value} value={value} className="text-xs">
-                  {format(tm)}
-                </DropdownMenuRadioItem>
-              );
-            })}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    );
-  }
-
-  const RatingSlider = React.memo(({
-    minVal,
-    maxVal,
-    onRangeChange
-  }: {
-    minVal: number;
-    maxVal: number;
-    onRangeChange: (min: number, max: number) => void;
-  }) => {
-    const [isDragging, setIsDragging] = React.useState<'min' | 'max' | null>(null);
-    const [localMinVal, setLocalMinVal] = React.useState<number>(minVal);
-    const [localMaxVal, setLocalMaxVal] = React.useState<number>(maxVal);
-    const sliderRef = React.useRef<HTMLDivElement>(null);
-    const animationFrameRef = React.useRef<number>(0);
-    const callbackTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-    const lastCallbackValuesRef = React.useRef<{ min: number; max: number }>({ min: minVal, max: maxVal });
-
-    // Sync external state changes
-    React.useEffect(() => {
-      if (!isDragging) {
-        setLocalMinVal(minVal);
-        setLocalMaxVal(maxVal);
-        lastCallbackValuesRef.current = { min: minVal, max: maxVal };
-      }
-    }, [minVal, maxVal, isDragging]);
-
-    // Optimized callback - trigger only when values actually change
-    const triggerCallback = React.useCallback((min: number, max: number) => {
-      const lastValues = lastCallbackValuesRef.current;
-      const roundedMin = Math.round(min * 10) / 10;
-      const roundedMax = Math.round(max * 10) / 10;
-
-      // Only trigger callback when values truly change
-      if (Math.abs(roundedMin - lastValues.min) >= 0.1 || Math.abs(roundedMax - lastValues.max) >= 0.1) {
-        if (callbackTimeoutRef.current) {
-          clearTimeout(callbackTimeoutRef.current);
-        }
-        callbackTimeoutRef.current = setTimeout(() => {
-          lastCallbackValuesRef.current = { min: roundedMin, max: roundedMax };
-          onRangeChange(roundedMin, roundedMax);
-        }, 50); // Reduce debounce time to 50ms
-      }
-    }, [onRangeChange]);
-
-    // Convert pixel position to value - cache optimized
-    const pixelToValue = React.useCallback((clientX: number) => {
-      if (!sliderRef.current) return 0;
-      const rect = sliderRef.current.getBoundingClientRect();
-      const percent = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-      return percent * 10;
-    }, []);
-
-    // Use requestAnimationFrame to optimize state updates
-    const updateValues = React.useCallback((targetSlider: 'min' | 'max', value: number) => {
-      if (animationFrameRef.current) {
-        cancelAnimationFrame(animationFrameRef.current);
-      }
-
-      animationFrameRef.current = requestAnimationFrame(() => {
-        if (targetSlider === 'min') {
-          const newMin = Math.max(0, Math.min(value, localMaxVal - 0.1));
-          if (Math.abs(newMin - localMinVal) >= 0.05) {
-            setLocalMinVal(newMin);
-            triggerCallback(newMin, localMaxVal);
-          }
-        } else {
-          const newMax = Math.min(10, Math.max(value, localMinVal + 0.1));
-          if (Math.abs(newMax - localMaxVal) >= 0.05) {
-            setLocalMaxVal(newMax);
-            triggerCallback(localMinVal, newMax);
-          }
-        }
-      });
-    }, [localMinVal, localMaxVal, triggerCallback]);
-
-    // Handle pointer down - simplified logic
-    const handlePointerDown = React.useCallback((e: React.PointerEvent) => {
-      if (!sliderRef.current) return;
-      e.preventDefault();
-
-      const value = pixelToValue(e.clientX);
-      const distToMin = Math.abs(value - localMinVal);
-      const distToMax = Math.abs(value - localMaxVal);
-
-      const targetSlider = distToMin <= distToMax ? 'min' : 'max';
-      setIsDragging(targetSlider);
-      updateValues(targetSlider, value);
-
-      // Set pointer capture to improve performance
-      (e.target as Element).setPointerCapture(e.pointerId);
-    }, [localMinVal, localMaxVal, pixelToValue, updateValues]);
-
-    // Handle drag move - performance optimized
-    const handlePointerMove = React.useCallback((e: PointerEvent) => {
-      if (!isDragging) return;
-
-      const value = pixelToValue(e.clientX);
-      updateValues(isDragging, value);
-    }, [isDragging, pixelToValue, updateValues]);
-
-    // Handle drag end
-    const handlePointerUp = React.useCallback(() => {
-      if (isDragging) {
-        // Trigger final callback immediately
-        if (callbackTimeoutRef.current) {
-          clearTimeout(callbackTimeoutRef.current);
-        }
-        if (animationFrameRef.current) {
-          cancelAnimationFrame(animationFrameRef.current);
-        }
-
-        const roundedMin = Math.round(localMinVal * 10) / 10;
-        const roundedMax = Math.round(localMaxVal * 10) / 10;
-        lastCallbackValuesRef.current = { min: roundedMin, max: roundedMax };
-        onRangeChange(roundedMin, roundedMax);
-        setIsDragging(null);
-      }
-    }, [isDragging, localMinVal, localMaxVal, onRangeChange]);
-
-    // Add global event listeners - optimized event handling
-    React.useEffect(() => {
-      if (isDragging) {
-        document.addEventListener('pointermove', handlePointerMove, { passive: true });
-        document.addEventListener('pointerup', handlePointerUp, { passive: true });
-
-        return () => {
-          document.removeEventListener('pointermove', handlePointerMove);
-          document.removeEventListener('pointerup', handlePointerUp);
-          if (callbackTimeoutRef.current) {
-            clearTimeout(callbackTimeoutRef.current);
-          }
-          if (animationFrameRef.current) {
-            cancelAnimationFrame(animationFrameRef.current);
-          }
-        };
-      }
-    }, [isDragging, handlePointerMove, handlePointerUp]);
-
-    // Cache computed results - recompute only when values truly change
-    const displayValues = React.useMemo(() => ({
-      minPercent: `${Math.round(localMinVal * 1000) / 100}%`,
-      maxPercent: `${Math.round(localMaxVal * 1000) / 100}%`,
-      rangePercent: `${Math.round((localMaxVal - localMinVal) * 1000) / 100}%`,
-      minDisplay: localMinVal.toFixed(1),
-      maxDisplay: localMaxVal.toFixed(1)
-    }), [localMinVal, localMaxVal]);
-
-    // Static ticks component to avoid repeated renders
-    const Ticks = React.useMemo(() => (
-      <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 z-5 pointer-events-none">
-        <div className="flex justify-between">
-          {[0, 2, 4, 6, 8, 10].map((tick) => (
-            <div key={tick} className="h-2 w-px bg-muted-foreground/60" />
-          ))}
-        </div>
-      </div>
-    ), []);
-
-    return (
-      <div className="flex items-center gap-2 w-full">
-        {/* Left value (min) */}
-        <div className="w-10 text-[11px] text-muted-foreground text-right">
-          {displayValues.minDisplay}
-        </div>
-
-        {/* Custom slider container */}
-        <div className="w-full sm:max-w-[260px] md:max-w-[300px] lg:max-w-[320px]">
-          <div
-            ref={sliderRef}
-            className="relative w-full h-5 cursor-pointer touch-none select-none"
-            onPointerDown={handlePointerDown}
-          >
-            {/* Base track */}
-            <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-1 rounded bg-muted-foreground/25" />
-
-            {/* Selected range - remove transitions to reduce repaints */}
-            <div
-              className="absolute top-1/2 -translate-y-1/2 h-1 rounded bg-primary z-10 will-change-auto"
-              style={{
-                left: displayValues.minPercent,
-                width: displayValues.rangePercent
-              }}
-            />
-
-            {/* Ticks - static element */}
-            {Ticks}
-
-            {/* Min handle - fix positioning and z-index */}
-            <div
-              className="absolute top-1/2 -translate-y-1/2 h-4 w-4 rounded-full bg-primary border-2 border-background shadow-sm z-30 will-change-transform"
-              style={{
-                left: displayValues.minPercent,
-                marginLeft: '-8px', // Manually center to avoid transform conflicts
-                transform: isDragging === 'min' ? 'scale(1.1)' : 'scale(1)',
-                transition: isDragging === 'min' ? 'none' : 'transform 0.15s ease'
-              }}
-            />
-
-            {/* Max handle - fix positioning and z-index */}
-            <div
-              className="absolute top-1/2 -translate-y-1/2 h-4 w-4 rounded-full bg-primary border-2 border-background shadow-sm z-30 will-change-transform"
-              style={{
-                left: displayValues.maxPercent,
-                marginLeft: '-8px', // Manually center to avoid transform conflicts
-                transform: isDragging === 'max' ? 'scale(1.1)' : 'scale(1)',
-                transition: isDragging === 'max' ? 'none' : 'transform 0.15s ease'
-              }}
-            />
-          </div>
-        </div>
-
-        {/* Right value (max) */}
-        <div className="w-10 text-[11px] text-muted-foreground">
-          {displayValues.maxDisplay}
-        </div>
-      </div>
-    );
-  });
-
-  RatingSlider.displayName = 'RatingSlider';
 
   return (
     <Card className={cn("overflow-hidden border-muted/30 shadow-none bg-background/50 backdrop-blur-sm", className)}>
@@ -947,7 +466,7 @@ export function CourseDetailCard({
                       key={`${tm.year}-${tm.semester}-${idx}`}
                       className="inline-flex items-center px-2 py-0.5 rounded-md bg-muted text-muted-foreground text-xs"
                     >
-                      {formatTerm(tm.year, tm.semester, t, language)}
+                      {formatTerm(tm, t)}
                     </span>
                   ))}
                 </div>
@@ -958,7 +477,7 @@ export function CourseDetailCard({
               </CardTitle>
             </div>
             <div className="flex gap-2">
-              {Array.isArray(curriculum) && curriculum.length > 0 ? <CurriculumPlanButton /> : null}
+              {curriculum?.length ? <CurriculumPlanButton curriculum={curriculum} /> : null}
             </div>
           </div>
 
@@ -967,7 +486,7 @@ export function CourseDetailCard({
             <div className="flex items-center gap-3">
               {safeRating > 0 ? (
                 <div className="flex items-center gap-2">
-                  <StarRating score10={rating.score} />
+                  <StarRating score10={rating.score} halfSteps />
                   <span className="text-2xl font-bold">{safeRating.toFixed(1)}</span>
                   <span className="text-sm text-muted-foreground">/ 10</span>
                 </div>
@@ -978,42 +497,11 @@ export function CourseDetailCard({
               )}
               <div className="text-sm text-muted-foreground">
                 <Users className="w-4 h-4 inline mr-1" />
-                {t("courses.card.rating.reviews", { count: filteredReviewsCount })}
+                {t("courses.card.rating.reviews", { count: rating.reviewsCount })}
               </div>
             </div>
             {/* Interactive Voting Buttons */}
-            <div className="flex gap-2">
-              <Button
-                size="sm"
-                variant={votingState.userVote === 'recommend' ? 'default' : 'outline'}
-                className="gap-1.5"
-                onClick={() => handleVote('recommend')}
-              >
-                <ThumbsUp className="w-4 h-4" />
-                <span className="hidden sm:inline">{t("courses.detail.recommend")}</span>
-                <span className={cn(
-                  "px-1.5 py-0.5 rounded text-xs font-medium",
-                  votingState.userVote === 'recommend' ? "bg-white/20" : "bg-muted"
-                )}>
-                  {votingState.recommendCount}
-                </span>
-              </Button>
-              <Button
-                size="sm"
-                variant={votingState.userVote === 'notRecommend' ? 'destructive' : 'outline'}
-                className="gap-1.5"
-                onClick={() => handleVote('notRecommend')}
-              >
-                <ThumbsDown className="w-4 h-4" />
-                <span className="hidden sm:inline">{t("courses.detail.notRecommend")}</span>
-                <span className={cn(
-                  "px-1.5 py-0.5 rounded text-xs font-medium",
-                  votingState.userVote === 'notRecommend' ? "bg-white/20" : "bg-muted"
-                )}>
-                  {votingState.notRecommendCount}
-                </span>
-              </Button>
-            </div>
+            <VoteButtons key={courseId} courseId={courseId} userVote={userVote} rating={rating} />
           </div>
         </div>
       </CardHeader>
@@ -1038,7 +526,7 @@ export function CourseDetailCard({
           {/* Left Column */}
           <div className="space-y-6">
             {/* Course Links - Adaptive positioning */}
-            {courseLinksOnLeft && <CourseLinksSection />}
+            {courseLinksOnLeft && courseLinks}
 
             {/* Teacher Information */}
             <div>
@@ -1051,6 +539,7 @@ export function CourseDetailCard({
                 <div className="space-y-2">
                   {teachers.map((t) => (
                     <Link
+                      prefetch={false}
                       key={t.id}
                       href={`/teachers/${t.id}`}
                       className="flex items-start gap-4 p-4 rounded-lg border bg-background hover:bg-muted/50 transition-colors"
@@ -1066,14 +555,15 @@ export function CourseDetailCard({
               )}
 
               {/* Other Teachers */}
-              {hasOtherTeachers && (
+              {otherTeacherCourses.length > 0 && (
                 <div className="mt-4">
                   <div className="text-sm font-medium text-muted-foreground mb-3">
                     {t("courses.detail.otherTeachersOfCourse", { title })}
                   </div>
                   <div className="space-y-2">
-                    {otherTeacherCourses!.map((course) => (
+                    {otherTeacherCourses.map((course) => (
                       <Link
+                        prefetch={false}
                         key={course.courseId}
                         href={`/courses/${course.courseId}`}
                         className="flex items-center gap-3 p-3 rounded-lg border bg-background hover:bg-muted/50 transition-colors group"
@@ -1150,7 +640,7 @@ export function CourseDetailCard({
             </div>
 
             {/* Course Links - Adaptive positioning */}
-            {!courseLinksOnLeft && <CourseLinksSection />}
+            {!courseLinksOnLeft && courseLinks}
 
             {/* AI Summary */}
             <div>
@@ -1175,6 +665,7 @@ export function CourseDetailCard({
             <h3 className="text-base font-semibold">{t("courses.detail.reviews.title")}</h3>
             <Button size="sm" asChild>
               <Link
+                prefetch={false}
                 href={`/courses/${courseId}/review${(userHasReview ? '?edit=1' : '')}`}
                 onClick={(e) => { if (!isLoggedIn) { e.preventDefault(); openLoginModal(); } }}
               >
@@ -1199,17 +690,17 @@ export function CourseDetailCard({
                 <div className="flex items-center gap-2 min-w-0">
                   <Label className="text-xs w-12 shrink-0 text-muted-foreground">{t("courses.detail.reviews.sort.label")}</Label>
                   <SortDropdown
-                    value={currentFilterState.sort}
-                    onValueChange={currentCallbacks.onSortChange}
+                    value={filterState.sort}
+                    onValueChange={filterCallbacks.onSortChange}
                   />
                 </div>
                 <div className="flex items-center gap-2 min-w-0">
                   <Label className="text-xs w-12 shrink-0 text-muted-foreground">{t("courses.detail.reviews.term.label")}</Label>
                   <TermsDropdown
                     terms={orderedTerms}
-                    format={(tm: { year: number; semester: SemesterKey }) => formatTerm(tm.year, tm.semester, t, language)}
-                    selected={currentFilterState.selectedTerms}
-                    onSelectionChange={currentCallbacks.onTermsChange}
+                    format={(tm: { year: number; semester: SemesterKey }) => formatTerm(tm, t)}
+                    selected={filterState.selectedTerms}
+                    onSelectionChange={filterCallbacks.onTermsChange}
                   />
                 </div>
               </div>
@@ -1220,21 +711,21 @@ export function CourseDetailCard({
                     <Label className="text-xs w-10 sm:w-12 shrink-0 text-muted-foreground">{t("courses.detail.reviews.rating.label")}</Label>
                     <div className="flex-1 min-w-[140px] sm:min-w-[240px] max-w-[360px]">
                       <RatingSlider
-                        minVal={currentFilterState.ratingMin}
-                        maxVal={currentFilterState.ratingMax}
-                        onRangeChange={currentCallbacks.onRatingChange}
+                        minVal={filterState.ratingMin}
+                        maxVal={filterState.ratingMax}
+                        onRangeChange={filterCallbacks.onRatingChange}
                       />
                     </div>
                   </div>
                   <div className="text-xs text-muted-foreground whitespace-nowrap shrink-0">
-                    {t("courses.detail.reviews.totalReviews", { count: filteredReviewsCount })}
+                    {t("courses.detail.reviews.totalReviews", { count: filteredReviewsCount ?? 0 })}
                   </div>
                 </div>
                 <div className="flex justify-end sm:justify-start shrink-0">
                   <Button
                     size="sm"
                     className="h-8 px-3 text-xs sm:h-9 sm:px-4 sm:text-sm"
-                    onClick={currentCallbacks.onApplyFilters}
+                    onClick={filterCallbacks.onApplyFilters}
                   >
                     {t("courses.detail.reviews.apply")}
                   </Button>

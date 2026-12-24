@@ -42,6 +42,7 @@ export function ForumPostCommentComposer({
   anonymousLabel,
   postLabel,
 }: ForumPostCommentComposerProps) {
+  const [uploading, setUploading] = React.useState(false);
   return (
     <div id={anchorId} className={cn('mt-3 border rounded-md p-3 relative', isReply && 'ml-11')}>
       {onCancel && (
@@ -56,12 +57,12 @@ export function ForumPostCommentComposer({
         </Button>
       )}
       <RichTextEditor
+        onUploadingChange={setUploading}
         value={value}
         onChange={(v: string) => onChange?.(v)}
         placeholder={placeholder}
-        className="w-full min-h-[80px]"
       />
-      <div className="mt-2 flex items-center justify-between">
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Checkbox id={`comment-anonymous-${anchorId}`} checked={!!isAnonymous} onCheckedChange={(v) => onAnonymousChange?.(Boolean(v))} />
           <Label htmlFor={`comment-anonymous-${anchorId}`} className="text-sm cursor-pointer select-none">{anonymousLabel}</Label>
@@ -69,7 +70,7 @@ export function ForumPostCommentComposer({
         <Button
           size="sm"
           onClick={onSubmit}
-          disabled={!!isSubmitDisabled}
+          disabled={uploading || isSubmitDisabled}
         >
           {postLabel}
         </Button>

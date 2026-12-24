@@ -1,49 +1,15 @@
 import { apiGet } from './api-utils';
 
-export interface SiteStats {
-  forumPosts: number;
-  courses: number;
-  courseReviews: number;
-  teachers: number;
+const endpoints = {
+  forumPosts: '/api/forum/posts/stats/',
+  courses: '/api/courses/stats/',
+  courseReviews: '/api/reviews/stats/',
+  teachers: '/api/teachers/stats/',
+};
+
+export type SiteStat = keyof typeof endpoints;
+
+export async function fetchSiteStat<K extends SiteStat>(name: K, init?: RequestInit) {
+  const stats = await apiGet<Record<K, number>>(endpoints[name], init);
+  return stats[name];
 }
-
-type ForumStatsResponse = {
-  forumPosts?: number;
-} | null;
-
-type CourseStatsResponse = {
-  courses?: number;
-} | null;
-
-type CourseReviewStatsResponse = {
-  courseReviews?: number;
-} | null;
-
-type TeacherStatsResponse = {
-  teachers?: number;
-} | null;
-
-/**
- * Aggregate site-wide statistics by delegating to each app's own stats endpoint.
- *
- * - Forum:    GET /api/forum/posts/stats/
- * - Courses:  GET /api/courses/stats/
- * - Reviews:  GET /api/reviews/stats/
- * - Teachers: GET /api/teachers/stats/
- */
-export async function fetchSiteStats(init?: RequestInit): Promise<SiteStats> {
-  const [forum, course, courseReview, teacher] = await Promise.all([
-    apiGet<ForumStatsResponse>('/api/forum/posts/stats/', init).catch(() => null),
-    apiGet<CourseStatsResponse>('/api/courses/stats/', init).catch(() => null),
-    apiGet<CourseReviewStatsResponse>('/api/reviews/stats/', init).catch(() => null),
-    apiGet<TeacherStatsResponse>('/api/teachers/stats/', init).catch(() => null),
-  ]);
-
-  return {
-    forumPosts: typeof forum?.forumPosts === 'number' ? forum.forumPosts : 0,
-    courses: typeof course?.courses === 'number' ? course.courses : 0,
-    courseReviews: typeof courseReview?.courseReviews === 'number' ? courseReview.courseReviews : 0,
-    teachers: typeof teacher?.teachers === 'number' ? teacher.teachers : 0,
-  };
-}
-

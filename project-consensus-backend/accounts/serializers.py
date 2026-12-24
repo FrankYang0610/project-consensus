@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import bleach
 import re
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password as dj_validate_password
@@ -17,57 +16,26 @@ User = get_user_model()
 
 
 def validate_and_sanitize_nickname(value: str) -> str:
-    """
-    Validate and sanitize nickname using bleach.
-    
-    This function provides defense against XSS attacks by:
-    1. Stripping all HTML tags (nicknames should be plain text)
-    2. Removing control characters
-    3. Validating length constraints
-    
-    Rules:
-    - Strip leading/trailing whitespace
-    - Max length: 15 characters
-    - No HTML tags allowed (bleach removes them)
-    - At least 1 non-whitespace character
-    """
-    if not value:
+    """Store a plain display name, not HTML entities."""
+    name = re.sub(r"[\x00-\x1f\x7f-\x9f]", "", value).strip()
+    if not name:
         raise serializers.ValidationError(error_codes.NICKNAME_REQUIRED)
-    
-    # First, use bleach to remove all HTML tags and sanitize
-    # Nicknames should be plain text, so no tags are allowed
-    sanitized = bleach.clean(
-        value,
-        tags=[],            # No HTML tags allowed
-        attributes={},      # No attributes allowed
-        protocols=[],       # No protocols needed
-        strip=True          # Strip disallowed tags
-    )
-    
-    # Strip whitespace after bleach cleaning
-    sanitized = sanitized.strip()
-    
-    # Check minimum length (after sanitization)
-    if not sanitized:
-        raise serializers.ValidationError(error_codes.NICKNAME_REQUIRED)
-    
-    # Check maximum length
-    if len(sanitized) > 15:
+    if len(name) > 15:
         raise serializers.ValidationError(error_codes.NICKNAME_TOO_LONG)
-    
-    return sanitized
+    if "<" in name or ">" in name:
+        raise serializers.ValidationError("validation.nickname.invalidCharacters")
+    return name
 
 
-def validate_password_with_django(value: str) -> str:
+def validate_password_with_django(value: str, user: User | None = None) -> str:
     """
     Validate password strength using Django's validators and map errors
     to API-level i18n error codes.
     """
     try:
-        dj_validate_password(value)
+        dj_validate_password(value, user=user)
     except DjangoValidationError as e:
-        error_codes_list = [error_codes.map_django_password_error(msg) for msg in e.messages]
-        raise serializers.ValidationError(error_codes_list)
+        raise serializers.ValidationError(error_codes.password_error_keys(e)) from e
     return value
 
 
@@ -90,6 +58,7 @@ class ProfileSerializer(serializers.ModelSerializer):
 
     # Allow empty string for avatar_url so users can clear it
     # and avoid validation errors when only updating pronouns.
+    nickname = serializers.CharField(required=False, max_length=100)
     avatar_url = serializers.URLField(required=False, allow_blank=True)
     user_id = serializers.IntegerField(source="user.id", read_only=True)
 
@@ -114,8 +83,7 @@ class ProfileSerializer(serializers.ModelSerializer):
         if not current_user or not current_user.is_authenticated:
             raise serializers.ValidationError(error_codes.AUTHENTICATION_REQUIRED)
 
-        existing = Profile.objects.filter(nickname=sanitized_value).exclude(user=current_user).first()
-        if existing:
+        if Profile.objects.filter(nickname=sanitized_value).exclude(user=current_user).exists():
             raise serializers.ValidationError(error_codes.NICKNAME_ALREADY_TAKEN)
 
         return sanitized_value
@@ -125,6 +93,7 @@ class SendCodeSerializer(serializers.Serializer):
     """Request body for sending a verification code."""
 
     email = serializers.EmailField(
+        max_length=254,
         error_messages={
             "invalid": error_codes.EMAIL_INVALID,
             "required": error_codes.EMAIL_REQUIRED,
@@ -190,6 +159,7 @@ class RegisterSerializer(serializers.Serializer):
     username = serializers.CharField(max_length=30, required=True)
     nickname = serializers.CharField(max_length=100, required=True)
     email = serializers.EmailField(
+        max_length=254,
         required=False,
         allow_blank=True,
         error_messages={
@@ -197,14 +167,14 @@ class RegisterSerializer(serializers.Serializer):
         },
     )
     verification_code = serializers.RegexField(
-        regex=r'^\d{6}$',
+        regex=r"^[0-9]{6}$",
         max_length=6,
         min_length=6,
         required=False,
         allow_blank=True,
     )
-    password = serializers.CharField(write_only=True, required=True)
-    password_confirm = serializers.CharField(write_only=True, required=True)
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
+    password_confirm = serializers.CharField(write_only=True, trim_whitespace=False)
     
     def validate_username(self, value):
         """Validate username format and check uniqueness."""
@@ -227,10 +197,6 @@ class RegisterSerializer(serializers.Serializer):
         
         return sanitized_value
 
-    def validate_password(self, value):
-        """Validate password strength using Django's password validators."""
-        return validate_password_with_django(value)
-
     def validate(self, attrs):
         password = attrs.get('password')
         password_confirm = attrs.get('password_confirm')
@@ -241,6 +207,10 @@ class RegisterSerializer(serializers.Serializer):
         # Note: Email format validation happens at field level (EmailField),
         # so only valid emails (or empty strings) reach this point
         email = attrs.get('email', '').strip()
+        try:
+            validate_password_with_django(password, User(username=attrs["username"], email=email))
+        except serializers.ValidationError as exc:
+            raise serializers.ValidationError({"password": exc.detail}) from exc
         verification_code = attrs.get('verification_code', '').strip()
         if email and not verification_code:
             raise serializers.ValidationError({
@@ -265,7 +235,7 @@ class LoginSerializer(serializers.Serializer):
         },
         trim_whitespace=True
     )
-    password = serializers.CharField(write_only=True)
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
 
 
 class PasswordResetRequestSerializer(serializers.Serializer):
@@ -279,6 +249,7 @@ class PasswordResetRequestSerializer(serializers.Serializer):
     """
     
     email = serializers.EmailField(
+        max_length=254,
         required=True,
         error_messages={
             "invalid": error_codes.EMAIL_INVALID,
@@ -298,15 +269,11 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
     - new_password_confirm: password confirmation
     """
     
-    uid = serializers.CharField(required=True)
-    token = serializers.CharField(required=True)
-    session_id = serializers.CharField(required=True)
-    new_password = serializers.CharField(write_only=True, required=True)
-    new_password_confirm = serializers.CharField(write_only=True, required=True)
-    
-    def validate_new_password(self, value):
-        """Validate password strength using Django's password validators."""
-        return validate_password_with_django(value)
+    uid = serializers.CharField(max_length=32)
+    token = serializers.RegexField(r"^[a-z0-9]+-[a-f0-9]+$", max_length=80)
+    session_id = serializers.CharField(max_length=64)
+    new_password = serializers.CharField(write_only=True, trim_whitespace=False)
+    new_password_confirm = serializers.CharField(write_only=True, trim_whitespace=False)
     
     def validate(self, attrs):
         """Validate that both passwords match."""
@@ -331,108 +298,24 @@ class PasswordChangeSerializer(serializers.Serializer):
     - new_password_confirm: password confirmation
     """
 
-    current_password = serializers.CharField(write_only=True, required=True)
-    new_password = serializers.CharField(write_only=True, required=True)
-    new_password_confirm = serializers.CharField(write_only=True, required=True)
+    current_password = serializers.CharField(write_only=True, trim_whitespace=False)
+    new_password = serializers.CharField(write_only=True, trim_whitespace=False)
+    new_password_confirm = serializers.CharField(write_only=True, trim_whitespace=False)
 
     def validate_current_password(self, value: str) -> str:
-        """
-        Ensure the provided current password matches the authenticated user.
-        """
-        request = self.context.get("request")
-        user = request.user if request is not None else None
-
-        if not user or not user.is_authenticated:
-            raise serializers.ValidationError(error_codes.AUTHENTICATION_REQUIRED)
-
-        if not user.check_password(value):
-            # Reuse existing i18n key for invalid credentials.
+        if not self.context["user"].check_password(value):
             raise serializers.ValidationError("auth.invalidCredentials")
-
         return value
 
     def validate_new_password(self, value: str) -> str:
-        """
-        Defer password strength validation to `validate`.
-
-        We intentionally do NOT run Django's password validators here so that
-        strength checks (too short / too common / entirely numeric, etc.)
-        only execute after the current password has been verified as correct.
-        """
-        return value
+        return validate_password_with_django(value, self.context["user"])
 
     def validate(self, attrs):
-        """
-        Combined validation for new password fields.
-
-        This method is only called after all field-level validation has
-        succeeded (including `validate_current_password`). That means if the
-        current password is incorrect, we short‑circuit and *do not* perform
-        any new password checks.
-
-        Responsibilities:
-        - Ensure `new_password` and `new_password_confirm` match.
-        - Ensure the new password is not identical to the current password.
-        - Run Django's password validators and surface *all* mapped i18n
-          error codes (tooShort / tooCommon / entirelyNumeric / tooSimilar).
-        """
-        request = self.context.get("request")
-        user = request.user if request is not None else None
-
-        new_password = attrs.get("new_password")
-        new_password_confirm = attrs.get("new_password_confirm")
-
-        errors: dict[str, list[str]] = {}
-
-        # Ensure the confirmation matches
-        if new_password != new_password_confirm:
-            errors.setdefault("new_password_confirm", []).append(
-                error_codes.PASSWORD_MISMATCH
-            )
-
-        # Prevent reusing the same password
-        if user and user.is_authenticated and new_password and user.check_password(new_password):
-            errors.setdefault("new_password", []).append(
-                error_codes.PASSWORD_SAME_AS_OLD
-            )
-
-        # Run Django's password validators to collect strength errors
-        if new_password:
-            try:
-                validate_password_with_django(new_password)
-            except serializers.ValidationError as exc:
-                detail = exc.detail
-                if isinstance(detail, (list, tuple)):
-                    errors.setdefault("new_password", []).extend(
-                        [str(code) for code in detail]
-                    )
-                else:
-                    errors.setdefault("new_password", []).append(str(detail))
-
-        if errors:
-            # Raise all collected errors at once so the frontend can display
-            # every relevant password rule violation together.
-            raise serializers.ValidationError(errors)
-
+        if attrs["new_password"] != attrs["new_password_confirm"]:
+            raise serializers.ValidationError({"new_password_confirm": error_codes.PASSWORD_MISMATCH})
+        if attrs["new_password"] == attrs["current_password"]:
+            raise serializers.ValidationError({"new_password": error_codes.PASSWORD_SAME_AS_OLD})
         return attrs
-
-    def save(self, **kwargs):
-        """
-        Persist the new password for the authenticated user.
-
-        The view layer is responsible for enforcing authentication via
-        DRF permission classes; this method focuses purely on data changes.
-        """
-        request = self.context.get("request")
-        user = request.user if request is not None else None
-
-        if not user or not user.is_authenticated:
-            # Defensive guard; normally enforced by IsAuthenticated on the view.
-            raise serializers.ValidationError(error_codes.AUTHENTICATION_REQUIRED)
-
-        user.set_password(self.validated_data["new_password"])
-        user.save()
-        return user
 
 
 class UserDetailSerializer(serializers.ModelSerializer):
@@ -553,15 +436,22 @@ class UserDetailSerializer(serializers.ModelSerializer):
 class PublicUserSerializer(UserDetailSerializer):
     """
     Read-only serializer for public user profile responses.
-    Same as `UserDetailSerializer` but without the email field.
+    Only counts public, attributed content. Requires public_activity_counts() annotations.
     """
+
+    def get_stats(self, obj: User) -> dict:
+        return {
+            "forumPostsCount": obj.public_posts,
+            "forumPostCommentsCount": obj.public_comments,
+            "courseReviewsCount": obj.public_reviews,
+            "joinedDays": (timezone.now() - obj.date_joined).days,
+        }
 
     class Meta(UserDetailSerializer.Meta):
         model = User
         fields = [
             "id", "nickname", "avatar", "pronouns",
             "showForumPostsPublicly", "showForumPostCommentsPublicly",
-            "showCourseReviewsPublicly", "isAccountActive",
-            "lastProfileUpdatedAt", "daysUntilNextUpdate", "stats",
+            "showCourseReviewsPublicly", "stats",
         ]
         read_only_fields = fields

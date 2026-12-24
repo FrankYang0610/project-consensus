@@ -2,9 +2,8 @@
 Search algorithms and scoring functions.
 """
 
-from django.db.models import Q, F, Value, FloatField, Case, When
-from django.contrib.postgres.search import TrigramSimilarity
-from django.db.models.functions import Greatest, Coalesce, Substr, Least, Trim, NullIf
+from django.db.models import Q, F, Value
+from django.db.models.functions import Coalesce, Substr, Least, Trim, NullIf
 
 # ==================== Search Configuration Constants ====================
 """
@@ -111,33 +110,9 @@ def create_snippet_expr(primary_field: str, fallback_field: str = None, max_leng
         return Coalesce(primary, Value(''))
 
 
-def apply_short_query_filters(queryset, query: str, similarity_threshold: float, 
-                                prefix_fields: list, text_fields: list):
-    """
-    Apply filters for short queries with prefix and text fallbacks.
-    
-    Args:
-        queryset: Django queryset to filter
-        query: Search query string
-        similarity_threshold: Minimum similarity threshold
-        prefix_fields: List of field names for prefix matching
-        text_fields: List of field names for text contains matching
-        
-    Returns:
-        Filtered queryset
-    """
-    # Build prefix filter (istartswith)
-    prefix_q = Q()
-    for field in prefix_fields:
-        prefix_q |= Q(**{f'{field}__istartswith': query})
-    
-    # Build text fallback filter (icontains)
-    text_q = Q()
+def apply_short_query_filters(queryset, query: str, similarity_threshold: float, text_fields: list):
+    """Substring matches already include prefixes."""
+    matches = Q(similarity__gte=similarity_threshold)
     for field in text_fields:
-        text_q |= Q(**{f'{field}__icontains': query})
-    
-    # Combine: similarity OR prefix OR text
-    return queryset.filter(
-        Q(similarity__gte=similarity_threshold) | prefix_q | text_q
-    )
-
+        matches |= Q(**{f"{field}__icontains": query})
+    return queryset.filter(matches)

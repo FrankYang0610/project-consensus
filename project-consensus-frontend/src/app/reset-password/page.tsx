@@ -1,7 +1,9 @@
 'use client';
 
-import { useState, FormEvent, useEffect, Suspense } from 'react';
-import { useSearchParams, useRouter } from 'next/navigation';
+import { useState, FormEvent, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
+import { useHydrated } from '@/hooks/use-hydrated';
+import { readResetLink } from '@/lib/reset-link';
 import {
   Card,
   CardContent,
@@ -17,26 +19,22 @@ import { AlertCircle, Loader2, CheckCircle2 } from 'lucide-react';
 import { useI18n } from '@/hooks/use-i18n';
 import { SiteNavigation } from '@/components/SiteNavigation';
 import Link from 'next/link';
-import { ErrorResponse } from '@/types';
-import { getCookie, getAPIBaseUrl } from '@/lib/api/api-utils';
-import { extractErrorMessage } from '@/lib/api/error-utils';
+import { apiPost } from '@/lib/api/api-utils';
+import { accountErrors } from '@/lib/api/error-utils';
 import { useApp } from '@/contexts/AppContext';
 
 function ResetPasswordForm() {
   const { t } = useI18n();
   const router = useRouter();
-  const searchParams = useSearchParams();
   const { user, isLoading: authLoading } = useApp();
 
-  const [uid, setUid] = useState('');
-  const [token, setToken] = useState('');
-  const [sessionId, setSessionId] = useState('');
+  const [{ uid, token, sessionId }] = useState(() => readResetLink(window.location));
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
-  const [invalidLink, setInvalidLink] = useState(false);
+  const invalidLink = !uid || !token || !sessionId;
 
   // Redirect if user is already logged in
   useEffect(() => {
@@ -45,21 +43,10 @@ function ResetPasswordForm() {
     }
   }, [authLoading, user, router]);
 
-  // Extract uid, token and session id from URL on mount
   useEffect(() => {
-    const uidParam = searchParams.get('uid');
-    const tokenParam = searchParams.get('token');
-    const sidParam = searchParams.get('sid');
-
-    if (!uidParam || !tokenParam || !sidParam) {
-      setInvalidLink(true);
-      setError(t('auth.passwordReset.errorInvalidLink'));
-    } else {
-      setUid(uidParam);
-      setToken(tokenParam);
-      setSessionId(sidParam);
-    }
-  }, [searchParams, t]);
+    // Remove credentials from the address bar and browser history.
+    window.history.replaceState(window.history.state, '', window.location.pathname);
+  }, []);
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -81,74 +68,22 @@ function ResetPasswordForm() {
     try {
       setIsLoading(true);
 
-      // Get CSRF token
-      await fetch(`${getAPIBaseUrl()}/api/accounts/csrf/`, {
-        method: 'GET',
-        credentials: 'include',
-      });
-      const csrfToken = getCookie('csrftoken');
-
-      // Confirm password reset
-      const res = await fetch(`${getAPIBaseUrl()}/api/accounts/password-reset/confirm/`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(csrfToken ? { 'X-CSRFToken': csrfToken } : {}),
-        },
-        credentials: 'include',
-        body: JSON.stringify({
-          uid,
-          token,
-          session_id: sessionId,
-          new_password: newPassword,
-          new_password_confirm: confirmPassword,
-        }),
+      await apiPost('/api/accounts/password-reset/confirm/', {
+        uid,
+        token,
+        session_id: sessionId,
+        new_password: newPassword,
+        new_password_confirm: confirmPassword,
       });
 
-      if (!res.ok) {
-        const errorData: ErrorResponse = await res
-          .json()
-          .catch(() => ({ message: 'Reset failed' } as ErrorResponse));
-
-        if (res.status === 429) {
-          setError(t('auth.errorTooManyAttempts'));
-          return;
-        }
-
-        let errorMessage = extractErrorMessage(errorData, 'Reset failed');
-        
-        // Translate i18n error code if applicable
-        if (errorMessage.startsWith('validation.') || errorMessage.startsWith('auth.')) {
-          errorMessage = t(errorMessage);
-        }
-        
-        // Handle password validation errors (can be array)
-        if (errorData.new_password) {
-          const passwordErrors = Array.isArray(errorData.new_password)
-            ? errorData.new_password
-            : [errorData.new_password];
-          const translatedErrors = passwordErrors.map((err) =>
-            typeof err === 'string' && (err.startsWith('validation.') || err.startsWith('auth.'))
-              ? t(err)
-              : err
-          );
-          errorMessage = translatedErrors.join(', ');
-        }
-        
-        setError(errorMessage);
-        return;
-      }
-
-      // Success
       setSuccess(true);
       
       // Redirect to home after 3 seconds
       setTimeout(() => {
         router.push('/');
       }, 3000);
-    } catch (err: unknown) {
-      const errorMessage = err instanceof Error ? err.message : t('auth.errorNetwork');
-      setError(errorMessage);
+    } catch (error) {
+      setError(accountErrors(error, t).join(', '));
     } finally {
       setIsLoading(false);
     }
@@ -167,7 +102,7 @@ function ResetPasswordForm() {
             <CardContent>
               <Alert variant="destructive">
                 <AlertCircle className="h-4 w-4" />
-                <AlertDescription>{error}</AlertDescription>
+                <AlertDescription>{t('auth.passwordReset.errorInvalidLink')}</AlertDescription>
               </Alert>
               <div className="mt-4 text-center">
                 <Link href="/forgot-password" className="text-sm text-primary hover:underline">
@@ -284,9 +219,5 @@ function ResetPasswordForm() {
 }
 
 export default function ResetPasswordPage() {
-  return (
-    <Suspense fallback={<div>Loading...</div>}>
-      <ResetPasswordForm />
-    </Suspense>
-  );
+  return useHydrated() ? <ResetPasswordForm /> : <div>Loading...</div>;
 }

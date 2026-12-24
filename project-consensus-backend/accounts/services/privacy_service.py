@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
+from django.db.models import Q
 
 from accounts.models import Profile
 
@@ -41,3 +42,23 @@ def can_view_course_reviews(*, viewer: UserLike, owner: User) -> bool:
         return True
     profile = _get_profile(owner)
     return profile.show_course_reviews_publicly if profile else True
+
+
+def _visible(viewer: UserLike, flag: str, prefix: str) -> Q:
+    # A missing profile has the same public defaults as a new account.
+    public = ~Q(**{f"{prefix}author__profile__{flag}": False})
+    if viewer is None or not viewer.is_authenticated:
+        return public
+    return public | Q(**{f"{prefix}author_id": viewer.pk})
+
+
+def visible_posts(viewer=None, prefix="") -> Q:
+    return _visible(viewer, "show_forum_posts_publicly", prefix)
+
+
+def visible_comments(viewer=None, prefix="") -> Q:
+    return _visible(viewer, "show_forum_post_comments_publicly", prefix)
+
+
+def visible_reviews(viewer=None, prefix="") -> Q:
+    return _visible(viewer, "show_course_reviews_publicly", prefix)

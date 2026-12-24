@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useApp } from '@/contexts/AppContext';
-import type { ErrorResponse } from '@/types';
+import { accountErrors } from '@/lib/api/error-utils';
 import { useI18n } from '@/hooks/use-i18n';
+import { SessionPrompt } from '@/components/SessionPrompt';
 import { SiteNavigation } from '@/components/SiteNavigation';
 import {
   Card,
@@ -16,7 +17,7 @@ import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Loader2, Info } from 'lucide-react';
+import { ChevronDown, Loader2, Info } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
   DropdownMenu,
@@ -24,8 +25,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { ChevronDown } from 'lucide-react';
-import { Language, User } from '@/types';
+import type { Language, User } from '@/types';
 import { updateProfile, updatePrivacySettings, changePassword } from '@/lib/api/user-profile';
 import { validateNickname } from '@/lib/utils';
 import { AvatarUpload } from '@/components/AvatarUpload';
@@ -37,13 +37,27 @@ type PrivacySettings = {
 };
 
 export default function SettingsPage() {
+  const { user } = useApp();
+  const { t } = useI18n();
+  if (user) return <SettingsForm key={user.id} user={user} />;
+
+  return (
+    <>
+      <SiteNavigation />
+      <SessionPrompt title={t('settings.title')} message={t('settings.requireLogin')} />
+    </>
+  );
+}
+
+function SettingsForm({ user }: { user: User }) {
   const { t, language, changeLanguage } = useI18n();
-  const { user, isLoggedIn, updateUser } = useApp();
+  const { updateUser } = useApp();
 
   // Profile form
-  const [nickname, setNickname] = useState(user?.nickname || '');
-  const [avatarUrl, setAvatarUrl] = useState(user?.avatar || '');
-  const [pronouns, setPronouns] = useState<string>(user?.pronouns || '');
+  const [nickname, setNickname] = useState(user.nickname);
+  const [avatarUrl, setAvatarUrl] = useState(user.avatar || '');
+  const [pronouns, setPronouns] = useState<string>(user.pronouns || '');
+  const [avatarUploading, setAvatarUploading] = useState(false);
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileMsg, setProfileMsg] = useState<string | null>(null);
   const [profileErr, setProfileErr] = useState<string | null>(null);
@@ -58,9 +72,9 @@ export default function SettingsPage() {
 
   // Privacy form
   const [privacy, setPrivacy] = useState<PrivacySettings>({
-    showForumPostsPublicly: user?.showForumPostsPublicly ?? true,
-    showForumPostCommentsPublicly: user?.showForumPostCommentsPublicly ?? true,
-    showCourseReviewsPublicly: user?.showCourseReviewsPublicly ?? true,
+    showForumPostsPublicly: user.showForumPostsPublicly ?? true,
+    showForumPostCommentsPublicly: user.showForumPostCommentsPublicly ?? true,
+    showCourseReviewsPublicly: user.showCourseReviewsPublicly ?? true,
   });
   const [privacySaving, setPrivacySaving] = useState(false);
   const [privacyMsg, setPrivacyMsg] = useState<string | null>(null);
@@ -73,23 +87,6 @@ export default function SettingsPage() {
     showCourseReviewsPublicly: 'privacy-showCourseReviewsPublicly',
   } as const;
 
-  useEffect(() => {
-    // Initialize profile fields from user
-    setNickname(user?.nickname || '');
-    setAvatarUrl(user?.avatar || '');
-    setPronouns(user?.pronouns || '');
-    
-    // Update privacy settings from user
-    setPrivacy((p) => ({
-      ...p,
-      showForumPostsPublicly: user?.showForumPostsPublicly ?? true,
-      showForumPostCommentsPublicly: user?.showForumPostCommentsPublicly ?? true,
-      showCourseReviewsPublicly: user?.showCourseReviewsPublicly ?? true,
-    }));
-  }, [user]);
-
-
-  const avatarPreview = useMemo(() => avatarUrl?.trim() || '', [avatarUrl]);
 
   // Language options (keep in sync with SiteNavigation)
   const languageOptions = [
@@ -101,92 +98,38 @@ export default function SettingsPage() {
   const getCurrentLanguage = () =>
     languageOptions.find((l) => l.code === language) || languageOptions[0];
 
-  if (!isLoggedIn || !user) {
-    return (
-      <>
-        <SiteNavigation />
-        <div className="min-h-screen bg-background">
-          <main className="max-w-3xl mx-auto px-4 py-10">
-            <div className="flex items-start justify-between mb-4">
-              <h1 className="text-2xl font-semibold">{t('settings.title')}</h1>
-              <Button asChild variant="outline" size="sm">
-                <a href="/profile">{t('settings.actions.viewProfile')}</a>
-              </Button>
-            </div>
-            <Alert>
-              <AlertDescription>
-                {t('settings.requireLogin')}
-              </AlertDescription>
-            </Alert>
-          </main>
-        </div>
-      </>
-    );
-  }
+  const cooldown = (user.daysUntilNextUpdate ?? 0) > 0;
 
   const handleSaveProfile = async () => {
     setProfileErr(null);
     setProfileMsg(null);
-    
-    // Validate nickname if it's being updated
-    // 如果要更新昵称，先进行验证
-    if (nickname !== user?.nickname) {
-      const validation = validateNickname(nickname);
-      if (!validation.isValid) {
-        setProfileErr(t(validation.error || 'settings.profile.saveFailed'));
-        return;
-      }
-      // Use sanitized value
-      // 使用消毒后的值
-      setNickname(validation.sanitizedValue || nickname);
+
+    const validation = validateNickname(nickname);
+    if (nickname !== user.nickname && !validation.isValid) {
+      setProfileErr(t(validation.error || 'settings.profile.saveFailed'));
+      return;
     }
-    
+
     setProfileSaving(true);
     try {
-      // Persist to backend (send sanitized value)
-      const validation = validateNickname(nickname);
       const resp = await updateProfile({
-        nickname: validation.sanitizedValue || nickname,
-        avatar_url: avatarUrl,
-        pronouns: pronouns,
+        nickname: nickname === user.nickname ? undefined : validation.sanitizedValue,
+        avatar_url: avatarUrl === (user.avatar ?? '') ? undefined : avatarUrl,
+        pronouns: pronouns === (user.pronouns ?? '') ? undefined : pronouns,
       });
 
       // Update local user from backend response
-      updateUser?.({ 
-        nickname: resp.user.nickname, 
-        avatar: resp.user.avatar, 
+      updateUser({
+        nickname: resp.user.nickname,
+        avatar: resp.user.avatar,
         pronouns: resp.user.pronouns,
         lastProfileUpdatedAt: resp.user.lastProfileUpdatedAt,
         daysUntilNextUpdate: resp.user.daysUntilNextUpdate
       });
+      setNickname(resp.user.nickname);
       setProfileMsg(t('settings.profile.saved'));
-    } catch (e: unknown) {
-      console.error(e);
-      
-      // Check if this is a display name rate limit error (429) or already taken error
-      // 检查是否为显示名称修改频率限制错误（429）或名称已被占用错误
-      if (e instanceof Error) {
-        const errorMessage = e.message.toLowerCase();
-        
-        // Check if display name is already taken
-        // 检查显示名称是否已被占用
-        if (errorMessage.includes('already taken') || errorMessage.includes('已被使用')) {
-          setProfileErr(t('validation.nickname.alreadyTaken'));
-        }
-        // Check if this is a rate limit error
-        // 检查是否为频率限制错误
-        else if (errorMessage.includes('display name') && (errorMessage.includes('3 days') || errorMessage.includes('wait'))) {
-          // Extract days from error message if possible
-          // 尝试从错误消息中提取天数
-          const match = errorMessage.match(/(\d+)\s*(?:more\s+)?day/i);
-          const days = match ? match[1] : user?.daysUntilNextUpdate || '?';
-          setProfileErr(t('settings.profile.updateLimitReached', { days }));
-        } else {
-          setProfileErr(e.message || t('settings.profile.saveFailed'));
-        }
-      } else {
-        setProfileErr(t('settings.profile.saveFailed'));
-      }
+    } catch (error) {
+      setProfileErr(accountErrors(error, t).join(', '));
     } finally {
       setProfileSaving(false);
     }
@@ -212,45 +155,8 @@ export default function SettingsPage() {
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
-    } catch (e: unknown) {
-      console.error(e);
-
-      // Narrow to errors that carry a JSON body string (our HttpError shape)
-      const hasJsonBody = (error: unknown): error is { body: string } => {
-        return typeof (error as { body?: unknown })?.body === 'string';
-      };
-
-      const translateError = (msg: string): string =>
-        msg.startsWith('validation.') || msg.startsWith('auth.') ? t(msg) : msg;
-
-      const messages: string[] = [];
-
-      if (hasJsonBody(e)) {
-        const rawBody = e.body.trim();
-        if (rawBody.startsWith('{')) {
-          try {
-            const data: ErrorResponse = JSON.parse(rawBody);
-
-            // Collect all string errors from the error response
-            for (const value of Object.values(data)) {
-              if (!value) continue;
-              const arr = Array.isArray(value) ? value : [value];
-              for (const item of arr) {
-                if (typeof item === 'string') {
-                  messages.push(translateError(item));
-                }
-              }
-            }
-          } catch {
-            // Ignore parse errors and fall through to generic handling
-          }
-        }
-      }
-
-      // If backend returned no usable error strings, use a generic translated fallback
-      setPwdErrors(
-        messages.length > 0 ? messages : [t('settings.account.changeFailed')]
-      );
+    } catch (error) {
+      setPwdErrors(accountErrors(error, t));
     } finally {
       setPwdSaving(false);
     }
@@ -267,18 +173,17 @@ export default function SettingsPage() {
         show_forum_post_comments_publicly: privacy.showForumPostCommentsPublicly,
         show_course_reviews_publicly: privacy.showCourseReviewsPublicly,
       });
-      
+
       // Update local user from backend response
-      updateUser?.({ 
-        showForumPostsPublicly: resp.user.showForumPostsPublicly, 
-        showForumPostCommentsPublicly: resp.user.showForumPostCommentsPublicly, 
-        showCourseReviewsPublicly: resp.user.showCourseReviewsPublicly 
+      updateUser({
+        showForumPostsPublicly: resp.user.showForumPostsPublicly,
+        showForumPostCommentsPublicly: resp.user.showForumPostCommentsPublicly,
+        showCourseReviewsPublicly: resp.user.showCourseReviewsPublicly
       });
-      
+
       setPrivacyMsg(t('settings.privacy.saved'));
-    } catch (e) {
-      console.error(e);
-      setPrivacyErr(t('settings.privacy.saveFailed'));
+    } catch (error) {
+      setPrivacyErr(accountErrors(error, t).join(', '));
     } finally {
       setPrivacySaving(false);
     }
@@ -319,19 +224,19 @@ export default function SettingsPage() {
               onChange={(e) => setNickname(e.target.value)}
               placeholder="Alice"
               maxLength={15}
-              disabled={user?.daysUntilNextUpdate !== undefined && user.daysUntilNextUpdate !== null && user.daysUntilNextUpdate > 0}
+              disabled={profileSaving || cooldown}
             />
             <p className="text-sm text-muted-foreground">
               {nickname.trim().length}/15 {t('validation.nickname.characters')}
             </p>
             {/* Nickname update restriction info / 昵称修改限制提示 */}
-            {user?.daysUntilNextUpdate !== undefined && user.daysUntilNextUpdate !== null && user.daysUntilNextUpdate > 0 && (
+            {cooldown && (
               <p className="text-sm text-muted-foreground">
                 {t('settings.profile.canUpdateIn', { days: user.daysUntilNextUpdate })}
               </p>
             )}
             {/* Last updated info / 最后更新信息 */}
-            {user?.lastProfileUpdatedAt && (
+            {user.lastProfileUpdatedAt && (
               <p className="text-sm text-muted-foreground">
                 {t('settings.profile.lastUpdated')}: {new Date(user.lastProfileUpdatedAt).toLocaleDateString()}
               </p>
@@ -342,7 +247,10 @@ export default function SettingsPage() {
             <Label>{t('settings.profile.avatarUrl')}</Label>
             <AvatarUpload
               currentAvatar={avatarUrl}
-              onUploadSuccess={(url) => setAvatarUrl(url)}
+              onUploadSuccess={setAvatarUrl}
+              uploading={avatarUploading}
+              setUploading={setAvatarUploading}
+              disabled={profileSaving}
             />
           </div>
 
@@ -370,6 +278,7 @@ export default function SettingsPage() {
             </div>
             <Input
               id="pronouns"
+              disabled={profileSaving}
               placeholder="e.g., she/her, he/him, they/them"
               value={pronouns}
               onChange={(e) => setPronouns(e.target.value)}
@@ -377,9 +286,9 @@ export default function SettingsPage() {
           </div>
 
           <div className="pt-2">
-            <Button 
-              onClick={handleSaveProfile} 
-              disabled={profileSaving}
+            <Button
+              onClick={handleSaveProfile}
+              disabled={profileSaving || avatarUploading}
             >
               {profileSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               {t('settings.actions.saveProfile')}
@@ -510,6 +419,7 @@ export default function SettingsPage() {
 
           <div className="flex items-start gap-3">
             <Checkbox
+              disabled={privacySaving}
               id={checkboxIds.showForumPostsPublicly}
               className="mt-1"
               checked={privacy.showForumPostsPublicly}
@@ -530,6 +440,7 @@ export default function SettingsPage() {
 
           <div className="flex items-start gap-3">
             <Checkbox
+              disabled={privacySaving}
               id={checkboxIds.showForumPostCommentsPublicly}
               className="mt-1"
               checked={privacy.showForumPostCommentsPublicly}
@@ -550,6 +461,7 @@ export default function SettingsPage() {
 
           <div className="flex items-start gap-3">
             <Checkbox
+              disabled={privacySaving}
               id={checkboxIds.showCourseReviewsPublicly}
               className="mt-1"
               checked={privacy.showCourseReviewsPublicly}

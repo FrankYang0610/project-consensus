@@ -1,9 +1,14 @@
 from django.contrib import admin
 from django.contrib.admin import widgets
 from django.contrib.auth import get_user_model
+from django.contrib.auth.forms import UsernameField
+from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 from django.forms import CharField, EmailField, ModelForm, PasswordInput
 from django.utils import timezone
+
+from core.validators import get_allowed_image_hosts, is_image_url
 
 from .models import Profile
 
@@ -16,9 +21,9 @@ class ProfileAdminForm(ModelForm):
     
     # Define User creation fields at class level so Django admin validation passes.
     # These will be removed in __init__ when editing an existing Profile.
-    username = CharField(
-        required=True,
-        help_text="Required. 150 characters or fewer (5-30 characters recommended). Only allowed characters are letters, digits, underscore (_), and period (.)",
+    username = UsernameField(
+        max_length=150,
+        validators=User._meta.get_field("username").validators,
         widget=widgets.AdminTextInputWidget(),
     )
     email = EmailField(
@@ -27,14 +32,14 @@ class ProfileAdminForm(ModelForm):
         help_text="Optional. Email address for the user account.",
     )
     password = CharField(
-        required=True,
+        strip=False,
         widget=PasswordInput(attrs={"class": "vTextField"}),
         help_text="Raw passwords are not stored, so there is no way to see this user's password.",
     )
     
     class Meta:
         model = Profile
-        fields = "__all__"
+        exclude = ("user",)
     
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -43,12 +48,30 @@ class ProfileAdminForm(ModelForm):
             self.fields.pop("username", None)
             self.fields.pop("email", None)
             self.fields.pop("password", None)
-        else:
-            # When creating a new Profile, make user field optional (will be created from username/password)
-            # The user field may not be present if not in fieldsets
-            if "user" in self.fields:
-                self.fields["user"].required = False
-                self.fields["user"].widget = widgets.AdminHiddenWidget()
+
+    def clean_avatar_url(self):
+        avatar = self.cleaned_data["avatar_url"]
+        if avatar and not is_image_url(avatar, get_allowed_image_hosts()):
+            raise ValidationError("Use an HTTPS URL on an allowed image host.")
+        return avatar
+
+    def clean(self):
+        data = super().clean()
+        if self.instance.pk:
+            return data
+
+        username = data.get("username", "")
+        email = data.get("email", "")
+        if username and User.objects.filter(Q(username=username) | Q(email__iexact=username)).exists():
+            self.add_error("username", "This sign-in name is already in use.")
+        if email and User.objects.filter(Q(email__iexact=email) | Q(username__iexact=email)).exists():
+            self.add_error("email", "This address is already in use.")
+        if password := data.get("password"):
+            try:
+                validate_password(password, User(username=username, email=email))
+            except ValidationError as error:
+                self.add_error("password", error)
+        return data
 
 
 @admin.register(Profile)
@@ -83,6 +106,7 @@ class ProfileAdmin(admin.ModelAdmin):
     )
     search_fields = ("nickname", "user__username", "user__email")
     readonly_fields = (
+        "user",
         "id",
         "forum_posts_count",
         "forum_post_comments_count",
@@ -91,6 +115,19 @@ class ProfileAdmin(admin.ModelAdmin):
         "days_until_nickname_change",
     )
     list_select_related = ["user"]
+
+    def has_add_permission(self, request):
+        return super().has_add_permission(request) and request.user.has_perm("auth.add_user")
+
+    def get_queryset(self, request):
+        queryset = super().get_queryset(request)
+        if request.user.is_superuser:
+            return queryset
+        return queryset.filter(Q(user=request.user) | Q(user__is_staff=False, user__is_superuser=False))
+
+    def has_delete_permission(self, request, obj=None):
+        # Removing just the profile would reset suspension and public visibility.
+        return False
 
     def get_fieldsets(self, request, obj=None):
         """Dynamic fieldsets: show User creation fields when creating new Profile."""
@@ -161,13 +198,13 @@ class ProfileAdmin(admin.ModelAdmin):
 
     actions = ["activate_accounts", "deactivate_accounts"]
 
-    @admin.action(description="Activate selected accounts")
+    @admin.action(permissions=["change"], description="Activate selected accounts")
     def activate_accounts(self, request, queryset):
         """Activate selected accounts"""
         updated = queryset.update(is_account_active=True)
         self.message_user(request, f"{updated} accounts activated.")
 
-    @admin.action(description="Deactivate selected accounts")
+    @admin.action(permissions=["change"], description="Deactivate selected accounts")
     def deactivate_accounts(self, request, queryset):
         """Deactivate selected accounts"""
         updated = queryset.update(is_account_active=False)
@@ -179,39 +216,13 @@ class ProfileAdmin(admin.ModelAdmin):
         1. Create User when creating new Profile (if username/password provided, email is optional)
         2. Reset nickname cooldown when admin changes nickname.
         """
-        if not change:  # When creating a new Profile
-            username = form.cleaned_data.get("username")
-            email = form.cleaned_data.get("email")
-            password = form.cleaned_data.get("password")
-            
-            if username and password:
-                user = None
-                try:
-                    user = User.objects.filter(username=username).first()  # Check if user already exists
-                except Exception:
-                    pass
-                
-                if not user and email and hasattr(User, "email"):
-                    try:
-                        user = User.objects.filter(email=email).first()
-                    except Exception:
-                        pass
-                
-                if not user:
-                    # Create new User (email is optional)
-                    user_kwargs = {
-                        "username": username,
-                        "password": password,
-                    }
-                    if email:
-                        user_kwargs["email"] = email
-                    user = User.objects.create_user(**user_kwargs)
-                obj.user = user
-            else:
-                # No username/password provided, raise error
-                raise ValidationError("Please provide username and password to create a new user account.")
-        
-        # Reset nickname cooldown when admin changes nickname
+        if not change:
+            obj.user = User.objects.create_user(
+                username=form.cleaned_data["username"],
+                email=form.cleaned_data["email"],
+                password=form.cleaned_data["password"],
+            )
+
         if change and "nickname" in form.changed_data:
             obj.last_nickname_updated_at = timezone.now()
         

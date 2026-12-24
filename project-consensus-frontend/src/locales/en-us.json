@@ -56,6 +56,7 @@
     }
   },
   "auth": {
+    "errorGeneric": "Could not complete the request. Please try again.",
     "login": "Login",
     "logout": "Logout",
     "profile": "Profile",
@@ -122,6 +123,8 @@
     }
   },
   "post": {
+    "loading": "Loading post…",
+    "saveFailed": "Could not publish your post. Please retry.",
     "translate": "Translate",
     "translating": "Translating...",
     "showOriginal": "Original",
@@ -206,7 +209,7 @@
     },
     "showReplies": "Show {{count}} replies",
     "hideReplies": "Hide replies",
-    "loadMore": "Load more ({{remaining}} remaining)",
+    "loadMore": "Load more replies",
     "loadRemaining": "Load remaining {{count}} replies",
     "translate": "Translate",
     "showOriginal": "Original",
@@ -225,6 +228,11 @@
     "loadRepliesFailed": "Failed to load replies"
   },
   "common": {
+    "imageUploadNotice": "Images upload immediately. Anyone with the link can view them, even before you save.",
+    "loading": "Loading…",
+    "like": "Like",
+    "actionFailed": "Could not save your change. Please try again.",
+    "close": "Close",
     "note": "Note",
     "developmentNotice": "This site is under active development. UI and features may change frequently.",
     "loadFailedRetry": "Load failed. Retry",
@@ -370,6 +378,8 @@
       "viewDetailedSyllabus": "View detailed course syllabus",
       "courseLinks": "Course Links",
       "noLinkAvailable": "No link available",
+      "voteFailed": "Could not save your vote. Please retry.",
+      "loading": "Loading course…",
       "courseNotFound": "Course not found.",
       "reviews": {
         "title": "Reviews",
@@ -423,6 +433,10 @@
       "repliesSection": "Replies will appear here"
     },
     "reviewForm": {
+      "loading": "Loading review…",
+      "missing": "No review was found for this account and course.",
+      "saveFailed": "Could not save your review. Your draft is still here. Please retry.",
+      "deleteFailed": "Could not delete the review. Please retry.",
       "title": "Write Course Review",
       "editTitle": "Edit Course Review",
       "rating": "Star Rating",
@@ -576,7 +590,12 @@
       "title": "Profile",
       "desc": "Update your nickname and avatar.",
       "nickname": "Nickname",
-      "avatarUrl": "Avatar URL",
+      "avatarUrl": "Avatar",
+      "uploadAvatar": "Upload avatar",
+      "uploading": "Uploading…",
+      "removeAvatar": "Remove avatar",
+      "avatarHint": "Choose a JPEG, PNG, GIF or WebP file up to 5 MB.",
+      "uploadFailed": "The image could not be uploaded. Try again.",
       "pronouns": "Pronouns",
       "preview": "Preview",
       "saved": "Profile updated.",
@@ -599,7 +618,7 @@
     },
     "privacy": {
       "title": "Privacy",
-      "desc": "Control what content is publicly visible.",
+      "desc": "These settings apply to past and future content. Image links still work after you hide a post.",
       "items": {
         "showForumPostsPublicly": {
           "title": "Show my forum posts publicly",
@@ -611,7 +630,7 @@
         },
         "showCourseReviewsPublicly": {
           "title": "Show my course reviews publicly",
-          "desc": "Allow others to see the course reviews you've written."
+          "desc": "Show my review text. My scores still count towards ratings when reviews are hidden."
         }
       },
       "saved": "Privacy settings saved.",
@@ -677,6 +696,7 @@
   "profile": {
     "title": "Profile",
     "subtitle": "Profile overview and recent activity",
+    "notFound": "User not found",
     "notLoggedIn": "Not Logged In",
     "actions": {
       "edit": "Edit Profile",
@@ -775,6 +795,8 @@
     }
   },
   "notifications": {
+    "unavailable": "This content is no longer available.",
+    "requireLogin": "Please log in to view your notifications.",
     "bell": "Notifications",
     "title": "Notifications",
     "markAllRead": "Mark all read",
@@ -802,6 +824,8 @@
     "imagesNotAllowed": "Images are not allowed in course review replies"
   },
   "translation": {
+    "tooLong": "This content is too long to translate.",
+    "rateLimited": "Translation limit reached. Please try again later.",
     "targetLanguageRequired": "Please select a target language",
     "unsupportedLanguage": "The selected language is not supported",
     "serviceUnavailable": "Translation service is temporarily unavailable, please try again later",

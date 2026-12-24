@@ -17,12 +17,13 @@ def build_teachers_splink_response(
     page_size: int,
     has_more: bool,
     total_fetched: int,
+    ordering: Sequence[str] | None = None,
 ) -> dict:
     """
     Format Splink teacher search results as a DRF-style page.
 
-    The true total number of matches is unknown because Splink is queried with a
-    ``top_k`` limit. When ``has_more`` is True, ``count`` is a conservative
+    The search service returns a ``top_k`` prefix. When ``has_more`` is True,
+    ``count`` is a conservative
     lower bound (current page upper index + 1); otherwise it equals the number
     of fetched pairs.
     """
@@ -35,6 +36,8 @@ def build_teachers_splink_response(
 
     def get_link(p: int) -> str:
         params = {"q": query, "page": p, "page_size": page_size}
+        if ordering:
+            params["ordering"] = ",".join(ordering)
         return f"{base_url}?{urlencode(params)}"
 
     # 3. Compute conservative count estimate

@@ -13,7 +13,7 @@ import type {
   CourseDepartmentWithCount,
   CourseLevelWithCount,
 } from "@/types";
-import { apiGet, apiPost, apiPatch, apiDeleteVoid } from "./api-utils";
+import { apiGet, apiPost, apiPatch, apiDeleteVoid, HttpError } from "./api-utils";
 
 export interface TranslatedCourseReview {
   content: string;
@@ -39,14 +39,12 @@ export async function fetchCourses(params: FetchCoursesParams, init?: RequestIni
 
 export async function fetchCourseById(courseId: string, init?: RequestInit): Promise<Course | null> {
   try {
-    const data = await apiGet<Course>(`/api/courses/${encodeURIComponent(courseId)}/`, init);
-    return data ?? null;
-  } catch {
-    return null;
+    return await apiGet<Course>(`/api/courses/${encodeURIComponent(courseId)}/`, init);
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 404) return null;
+    throw error;
   }
 }
-
-// Note: legacy fetchCourses() removed. Use paginated requests via apiGet on `/api/courses/`.
 
 // ---------------- Reviews API (paginated) ----------------
 
@@ -133,14 +131,12 @@ export async function deleteCourseReview(reviewId: string): Promise<void> {
   return apiDeleteVoid(`/api/reviews/${encodeURIComponent(reviewId)}/`);
 }
 
-export async function fetchCourseReviewById(reviewId: string): Promise<CourseReview> {
-  return apiGet<CourseReview>(`/api/reviews/${encodeURIComponent(reviewId)}/`);
+export async function fetchCourseReviewById(reviewId: string, init?: RequestInit): Promise<CourseReview> {
+  return apiGet<CourseReview>(`/api/reviews/${encodeURIComponent(reviewId)}/`, init);
 }
 
-export async function findReviewByReplyId(replyId: string): Promise<{ replyId: string; reviewId: string; courseId: string }> {
-  return apiGet<{ replyId: string; reviewId: string; courseId: string }>(
-    `/api/replies/find-review/?replyId=${encodeURIComponent(replyId)}`
-  );
+export function fetchReviewReplyById(replyId: string, init?: RequestInit): Promise<CourseReviewReply> {
+  return apiGet<CourseReviewReply>(`/api/replies/${encodeURIComponent(replyId)}/`, init);
 }
 
 // ---------------- Course vote API ----------------

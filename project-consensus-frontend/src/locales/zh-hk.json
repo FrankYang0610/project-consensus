@@ -50,10 +50,13 @@
     "likes": "讚",
     "views": "瀏覽",
     "resultTitle": {
+      "commentOn": "評論：{{title}}",
+      "reviewOn": "點評：{{title}}",
       "userStats": "帖子：{{posts}} | 課程點評：{{reviews}}"
     }
   },
   "auth": {
+    "errorGeneric": "操作失敗，請稍後重試。",
     "login": "登入",
     "logout": "登出",
     "profile": "個人資料",
@@ -120,6 +123,8 @@
     }
   },
   "post": {
+    "loading": "正在載入帖子…",
+    "saveFailed": "未能發佈帖子，請重試。",
     "translate": "翻譯",
     "translating": "翻譯中...",
     "showOriginal": "原文",
@@ -204,7 +209,7 @@
     },
     "showReplies": "展開 {{count}} 條回覆",
     "hideReplies": "收起回覆",
-    "loadMore": "載入更多 ({{remaining}} 條)",
+    "loadMore": "載入更多回覆",
     "loadRemaining": "載入剩餘 {{count}} 條回覆",
     "translate": "翻譯",
     "showOriginal": "原文",
@@ -223,6 +228,11 @@
     "loadRepliesFailed": "載入回覆失敗"
   },
   "common": {
+    "imageUploadNotice": "圖片會即時上載。即使尚未儲存，持有連結的人也能查看圖片。",
+    "loading": "載入中…",
+    "like": "讚好",
+    "actionFailed": "未能儲存更改，請重試。",
+    "close": "關閉",
     "note": "注意",
     "developmentNotice": "本網站正在積極開發中，界面和功能可能會頻繁更改。",
     "loadFailedRetry": "載入失敗 重新載入",
@@ -368,6 +378,8 @@
       "viewDetailedSyllabus": "查看詳細課程大綱",
       "courseLinks": "課程連結",
       "noLinkAvailable": "暫無連結",
+      "voteFailed": "投票未儲存，請重試。",
+      "loading": "正在載入課程…",
       "courseNotFound": "找不到課程。",
       "reviews": {
         "title": "點評",
@@ -421,6 +433,10 @@
       "repliesSection": "回覆將顯示在此處"
     },
     "reviewForm": {
+      "loading": "正在載入評價…",
+      "missing": "目前帳戶在這門課下沒有可編輯的評價。",
+      "saveFailed": "儲存失敗，已保留目前的草稿，請重試。",
+      "deleteFailed": "未能刪除評價，請重試。",
       "title": "撰寫課程點評",
       "editTitle": "編輯課程點評",
       "rating": "星級評分",
@@ -574,7 +590,12 @@
       "title": "個人資料",
       "desc": "更新你的暱稱與頭像。",
       "nickname": "暱稱",
-      "avatarUrl": "頭像 URL",
+      "avatarUrl": "頭像",
+      "uploadAvatar": "上載頭像",
+      "uploading": "上載中…",
+      "removeAvatar": "移除頭像",
+      "avatarHint": "請選擇不超過 5 MB 的 JPEG、PNG、GIF 或 WebP 圖片。",
+      "uploadFailed": "未能上載圖片，請重試。",
       "pronouns": "代稱",
       "preview": "預覽",
       "saved": "個人資料已更新。",
@@ -597,7 +618,7 @@
     },
     "privacy": {
       "title": "私隱設定",
-      "desc": "控制哪些內容公開可見。",
+      "desc": "這些設定同時適用於以往和日後發佈的內容。隱藏帖子後，圖片連結仍可使用。",
       "items": {
         "showForumPostsPublicly": {
           "title": "公開展示我的論壇帖子",
@@ -609,7 +630,7 @@
         },
         "showCourseReviewsPublicly": {
           "title": "公開展示我的課程評價",
-          "desc": "允許他人查看你撰寫的課程評價。"
+          "desc": "允許其他人查看我的評價內容。隱藏評價後，評分仍會計入總分。"
         }
       },
       "saved": "私隱設定已儲存。",
@@ -675,6 +696,7 @@
   "profile": {
     "title": "個人資料",
     "subtitle": "資料總覽與最近活動",
+    "notFound": "找不到該用戶",
     "notLoggedIn": "未登入",
     "actions": {
       "edit": "修改個人資料",
@@ -773,6 +795,8 @@
     }
   },
   "notifications": {
+    "unavailable": "此內容已不可見。",
+    "requireLogin": "請先登入以查看通知。",
     "bell": "通知",
     "title": "通知",
     "markAllRead": "全部標示為已讀",
@@ -800,6 +824,8 @@
     "imagesNotAllowed": "課程評價回覆中不允許插入圖片"
   },
   "translation": {
+    "tooLong": "內容過長，無法翻譯。",
+    "rateLimited": "翻譯次數已達上限，請稍後再試。",
     "targetLanguageRequired": "請選擇目標語言",
     "unsupportedLanguage": "不支援所選的目標語言",
     "serviceUnavailable": "翻譯服務暫時無法使用，請稍後再試",

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useCallback, Suspense } from 'react';
+import { useState, useCallback, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { searchGlobal } from '@/lib/api/search';
 import { SearchResult, SearchResultType, SearchParams } from '@/types/search';
@@ -19,13 +19,13 @@ function SearchContent() {
   const [selectedType, setSelectedType] = useState<SearchResultType | 'all'>('all');
 
   // Wrapper for searchGlobal that normalizes the response for useInfiniteList
-  const searchGlobalNormalized = useCallback(async (params: SearchParams & { page: number; pageSize: number }) => {
+  const searchGlobalNormalized = useCallback(async (params: SearchParams & { page: number; pageSize: number }, init: RequestInit) => {
     const response = await searchGlobal({
       q: params.q,
       page: params.page,
       page_size: params.pageSize,
       types: params.types,
-    });
+    }, init);
     // Normalize to format expected by useInfiniteList
     return {
       results: response.results,
@@ -40,38 +40,19 @@ function SearchContent() {
     loaderRef,
     hasMore,
     error: loadError,
-    setError: setLoadError,
     loadMore,
-    reset,
+
     totalCount,
     loading: isLoading,
   } = useInfiniteList<SearchResult, SearchParams>({
     pageFetcher: searchGlobalNormalized,
-    initialParams: { q: query, page: 1, page_size: 20 },
+    params: { q: query, types: selectedType === 'all' ? undefined : selectedType },
     pageSize: 20,
     dedupeKey: (result) => `${result.type}-${result.id}`,
-    autoLoad: false, // We'll trigger loading manually after query/filter changes
+
     enabled: !!query.trim(),
   });
 
-  // Reset and load when query or type filter changes
-  useEffect(() => {
-    if (!query.trim()) return;
-
-    // Build search params inline to avoid dependency issues
-    const types = selectedType === 'all' ? undefined : selectedType;
-    const params: SearchParams = {
-      q: query,
-      page: 1,
-      page_size: 20,
-      types,
-    };
-
-    reset(params);
-    // Use setTimeout(0) to defer execution after state update
-    setTimeout(() => loadMore(), 0);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, selectedType]);
 
   const handleTypeFilter = (type: SearchResultType | 'all') => {
     setSelectedType(type);
@@ -143,7 +124,7 @@ function SearchContent() {
         {loadError && results.length === 0 && (
           <div className="text-center py-16">
             <p className="text-destructive mb-4">{t('search.searchFailed')}</p>
-            <Button onClick={() => { setLoadError(false); loadMore(); }}>{t('search.retry')}</Button>
+            <Button onClick={loadMore}>{t('search.retry')}</Button>
           </div>
         )}
 
@@ -191,7 +172,7 @@ function SearchContent() {
               )}
               {loadError && hasMore && (
                 <Button
-                  onClick={() => { setLoadError(false); loadMore(); }}
+                  onClick={loadMore}
                   variant="outline"
                   className="mt-2"
                 >

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import logging
 from django.db import transaction, IntegrityError
+from psycopg.errors import UniqueViolation
 from django.contrib.auth import get_user_model
 
 from accounts.services import increment_course_reviews_count
@@ -10,12 +10,8 @@ from ..models import CourseReview, Course
 from ..security.html import sanitize_course_review_html
 from .course_exceptions import AlreadyReviewedError
 from .course_aggregates import recompute_course_aggregates_after_review_change
-from .course_review_utils import _is_constraint_violation
-from .course_review_read import prepare_course_review_for_serialization
 
 User = get_user_model()
-
-logger = logging.getLogger(__name__)
 
 
 def create_course_review(user: User, course: Course, payload: dict) -> CourseReview:
@@ -47,13 +43,12 @@ def create_course_review(user: User, course: Course, payload: dict) -> CourseRev
                 course=course,
                 **payload
             )
-            transaction.on_commit(lambda: increment_course_reviews_count(user_id=user.pk))
+            increment_course_reviews_count(user_id=user.pk)
             recompute_course_aggregates_after_review_change(course=course)
-            # Prepare for serialization (add presentation fields)
-            return prepare_course_review_for_serialization(instance, user)
+            return instance
     except IntegrityError as e:
-        if _is_constraint_violation(e, "unique_course_review_per_user"):
-            raise AlreadyReviewedError("You have already reviewed this course.")
+        if isinstance(e.__cause__, UniqueViolation) and e.__cause__.diag.constraint_name == "unique_course_review_per_user":
+            raise AlreadyReviewedError("You have already reviewed this course.") from e
         raise
 
 

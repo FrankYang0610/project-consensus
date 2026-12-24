@@ -1,7 +1,8 @@
 'use client';
 
+import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import Image from 'next/image';
+import { UserAvatar } from '@/components/Avatar';
 import {
   Dialog,
   DialogContent,
@@ -20,32 +21,35 @@ export interface UserMenuProps {
 
 export function UserMenu({ className }: UserMenuProps) {
   const { user, logout } = useApp();
+  const [logoutError, setLogoutError] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
   const { t } = useI18n();
+  const router = useRouter();
 
   if (!user) {
     return null;
   }
 
-  const handleLogout = () => {
-    logout();
-    setIsOpen(false);
+  const handleLogout = async () => {
+    try {
+      await logout();
+      setIsOpen(false);
+    } catch {
+      setLogoutError(true);
+    }
   };
 
   const handleProfile = () => {
     // Navigate to profile page
-    window.location.href = '/profile';
+    router.push('/profile');
     setIsOpen(false);
   };
 
   const handleSettings = () => {
     // Navigate to settings page
-    window.location.href = '/settings';
+    router.push('/settings');
     setIsOpen(false);
   };
-
-  // Get avatar - if no avatar, display first letter
-  const avatarText = user?.nickname?.charAt(0).toUpperCase() || '?';
 
   return (
     <Dialog open={isOpen} onOpenChange={setIsOpen}>
@@ -56,19 +60,7 @@ export function UserMenu({ className }: UserMenuProps) {
           className={cn("items-center gap-2", className)}
         >
           {/* User avatar */}
-          {user?.avatar ? (
-            <Image
-              src={user.avatar}
-              alt={user.nickname}
-              width={16}
-              height={16}
-              className="w-4 h-4 rounded-full"
-            />
-          ) : (
-            <div className="w-4 h-4 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-xs">
-              {avatarText}
-            </div>
-          )}
+          <UserAvatar name={user.nickname} avatarUrl={user.avatar} size={16} className="size-4 bg-primary text-primary-foreground text-xs" />
 
           {/* User name - on larger screens */}
           <span className="hidden sm:inline text-sm">
@@ -85,19 +77,7 @@ export function UserMenu({ className }: UserMenuProps) {
         <div className="p-4">
           {/* User information header */}
           <div className="flex items-center gap-3 pb-4 border-b">
-            {user?.avatar ? (
-              <Image
-                src={user.avatar}
-                alt={user.nickname}
-                width={40}
-                height={40}
-                className="w-10 h-10 rounded-full"
-              />
-            ) : (
-              <div className="w-10 h-10 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-lg font-medium">
-                {avatarText}
-              </div>
-            )}
+            <UserAvatar name={user.nickname} avatarUrl={user.avatar} className="bg-primary text-primary-foreground text-lg" />
             <div>
               <div className="font-medium">{user.nickname}</div>
               <div className="text-sm text-muted-foreground">{user.username}</div>
@@ -125,6 +105,7 @@ export function UserMenu({ className }: UserMenuProps) {
             </Button>
 
             <div className="pt-2 border-t">
+              {logoutError && <p role="alert">{t('auth.errorGeneric')}</p>}
               <Button
                 variant="ghost"
                 className="w-full justify-start gap-2 text-destructive hover:text-destructive hover:bg-destructive/10"

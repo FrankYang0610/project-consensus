@@ -3,7 +3,8 @@ import Observation
 
 // MARK: - Configuration
 
-private let baseURL = "https://api.polyu.life/api"
+private let apiOrigin = "https://api.polyu.life"
+private let baseURL = apiOrigin + "/api"
 
 // MARK: - Error Types
 
@@ -78,11 +79,9 @@ final class APIService {
     private let session: URLSession
     private let decoder: JSONDecoder
     private let encoder: JSONEncoder
-    private var csrfToken: String?
 
     private init() {
         let config = URLSessionConfiguration.default
-        config.httpCookieAcceptPolicy = .always
         config.httpShouldSetCookies = true
         config.httpCookieStorage = .shared
 
@@ -98,8 +97,13 @@ final class APIService {
 
     // MARK: - CSRF
 
-    /// Fetches a CSRF token from the backend and stores it for subsequent mutating requests.
-    func fetchCSRFToken() async throws {
+    // Django rotates its cookie at login. Read the current value before each write.
+    private func csrfToken(for url: URL) -> String? {
+        session.configuration.httpCookieStorage?.cookies(for: url)?
+            .first { $0.name == "csrftoken" }?.value
+    }
+
+    private func fetchCSRFToken() async throws {
         let url = try buildURL(path: "/accounts/csrf/")
         var request = URLRequest(url: url)
         request.httpMethod = HTTPMethod.get.rawValue
@@ -112,10 +116,6 @@ final class APIService {
                 statusCode: (response as? HTTPURLResponse)?.statusCode ?? -1,
                 data: nil
             )
-        }
-
-        if let cookies = HTTPCookieStorage.shared.cookies(for: url) {
-            csrfToken = cookies.first(where: { $0.name == "csrftoken" })?.value
         }
     }
 
@@ -185,8 +185,9 @@ final class APIService {
         }
 
         if method != .get {
-            if csrfToken == nil { try await fetchCSRFToken() }
-            guard let token = csrfToken else { throw APIError.csrfTokenMissing }
+            if csrfToken(for: url) == nil { try await fetchCSRFToken() }
+            guard let token = csrfToken(for: url) else { throw APIError.csrfTokenMissing }
+            urlRequest.setValue(apiOrigin, forHTTPHeaderField: "Origin")
             urlRequest.setValue(token, forHTTPHeaderField: "X-CSRFToken")
         }
 
@@ -237,7 +238,6 @@ final class APIService {
         case 401:
             throw APIError.unauthorized
         case 403:
-            csrfToken = nil
             throw APIError.forbidden
         case 404:
             throw APIError.notFound

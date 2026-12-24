@@ -1,11 +1,10 @@
 "use client";
 
-import * as React from "react";
+import { useClipboard } from "@/hooks/use-clipboard";
 import { SiteNavigation } from "@/components/SiteNavigation";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/hooks/use-i18n";
-import { cn } from "@/lib/utils";
 
 // Official PolyU resources (university-operated sites)
 const OFFICIAL_POLYU_RESOURCES = [
@@ -18,34 +17,37 @@ const OFFICIAL_POLYU_RESOURCES = [
   {
     id: "polyu-library",
     title: "PolyU Library",
-    href: "http://lib.polyu.edu.hk",
+    href: "https://www.lib.polyu.edu.hk/",
     description: "PolyU Library homepage.",
   },
   {
     id: "polyu-library-booking",
     title: "Library Booking",
-    href: "https://booking.lib.polyu.edu.hk",
+    href: "https://booking.lib.polyu.edu.hk/",
     description: "PolyU Library booking system.",
   },
 ];
 
+function ResourceLink({ href }: { href: string }) {
+  const { t } = useI18n();
+  const { copy, isCopySuccess, copyFailed } = useClipboard();
+  return (
+    <div className="space-y-2">
+      <div className="flex gap-2 sm:justify-end">
+        <Button variant="outline" size="sm" onClick={() => copy(href)} aria-live="polite">
+          {t(isCopySuccess ? 'post.copied' : 'resources.copyLink')}
+        </Button>
+        <Button size="sm" asChild>
+          <a href={href} target="_blank" rel="noopener noreferrer">{t('resources.open')}</a>
+        </Button>
+      </div>
+      {copyFailed && <p role="alert" className="text-sm text-destructive">{t('post.copyFailed')}</p>}
+    </div>
+  );
+}
+
 export default function ResourcesPage() {
   const { t } = useI18n();
-
-  const [copiedId, setCopiedId] = React.useState<string | null>(null);
-
-  const handleCopyLink = async (id: string, href: string) => {
-    try {
-      await navigator.clipboard.writeText(href);
-      setCopiedId(id);
-      // Reset indicator after a short delay
-      setTimeout(() => {
-        setCopiedId((current) => (current === id ? null : current));
-      }, 2000);
-    } catch (error) {
-      console.error("Failed to copy link:", error);
-    }
-  };
 
   return (
     <>
@@ -80,29 +82,7 @@ export default function ResourcesPage() {
                         </span>
                       )}
                     </div>
-                    <div className="flex flex-shrink-0 items-center gap-2 sm:justify-end">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => handleCopyLink(item.id, item.href)}
-                        className={cn(
-                          copiedId === item.id &&
-                          "border-green-500 text-green-600 hover:bg-green-50 dark:text-green-400 dark:hover:bg-green-950/40"
-                        )}
-                      >
-                        {copiedId === item.id ? t("post.copied") : t("resources.copyLink")}
-                      </Button>
-                      <Button size="sm" asChild>
-                        <a
-                          href={item.href}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          {t("resources.open")}
-                        </a>
-                      </Button>
-                    </div>
+                    <ResourceLink href={item.href} />
                   </div>
                 </li>
               ))}

@@ -19,6 +19,9 @@ from django.db.models import (
 )
 from django.utils import timezone
 
+from accounts.services.privacy_service import visible_comments
+
+
 class ForumPostQuerySet(models.QuerySet):
     """
     Custom queryset for ForumPost to encapsulate common select/annotate patterns.
@@ -29,18 +32,12 @@ class ForumPostQuerySet(models.QuerySet):
 
     def with_details(self) -> "ForumPostQuerySet":
         """
-        Attach common related objects used by serializers and views:
-        - author and author.profile
-        - comments and likes relations
+        Load the author once. Comment and like state are SQL annotations.
         """
-        return (
-            self.select_related("author", "author__profile")
-            .prefetch_related("comments", "likes")
-        )
+        return self.select_related("author__profile")
 
-    def with_comments_count(self) -> "ForumPostQuerySet":
-        """Annotate total comments_count for each post."""
-        return self.annotate(comments_count=Count("comments", distinct=True))
+    def with_comments_count(self, viewer=None) -> "ForumPostQuerySet":
+        return self.annotate(comments_count=Count("comments", filter=visible_comments(viewer, "comments__")))
 
     def with_user_interaction(self, user) -> "ForumPostQuerySet":
         """
@@ -138,20 +135,10 @@ class ForumPostCommentQuerySet(models.QuerySet):
     """
 
     def with_details(self) -> "ForumPostCommentQuerySet":
-        """
-        Attach common related objects used by serializers:
-        - author, author.profile
-        - post
-        - likes
-        """
-        return (
-            self.select_related("author", "author__profile", "post", "reply_to")
-            .prefetch_related("likes")
-        )
+        return self.select_related("author__profile")
 
-    def with_replies_count(self) -> "ForumPostCommentQuerySet":
-        """Annotate direct replies_count (including soft-deleted replies)."""
-        return self.annotate(replies_count=Count("replies", distinct=True))
+    def with_replies_count(self, viewer=None) -> "ForumPostCommentQuerySet":
+        return self.annotate(replies_count=Count("replies", filter=visible_comments(viewer, "replies__")))
 
     def with_user_interaction(self, user) -> "ForumPostCommentQuerySet":
         """

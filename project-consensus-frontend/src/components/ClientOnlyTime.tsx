@@ -23,7 +23,7 @@
 
 "use client";
 
-import * as React from "react";
+import { useHydrated } from "@/hooks/use-hydrated";
 import { Calendar } from "lucide-react";
 import { useI18n } from "@/hooks/use-i18n";
 import { formatRelativeTime } from "@/lib/time-utils";
@@ -49,16 +49,7 @@ export default function ClientOnlyTime({ dateString, className }: ClientOnlyTime
   const { t, language } = useI18n();
 
   // Client-side rendering state / 客户端渲染状态
-  const [isClient, setIsClient] = React.useState(false);
-
-  // Set client flag after component mounts / 组件挂载后设置客户端标志
-  React.useEffect(() => {
-    setIsClient(true);
-  }, []);
-
-  // Show placeholder during server-side rendering to prevent hydration mismatch
-  // 服务端渲染时显示占位符，避免 hydration 不匹配
-  if (!isClient) {
+  if (!useHydrated()) {
     return (
       <div className={cn("flex items-center text-xs text-muted-foreground", className)}>
         <Calendar className="w-3 h-3 mr-1" />

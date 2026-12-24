@@ -1,10 +1,11 @@
-// API utility functions for backend requests
-// This module contains all API-related helper functions
-
-// Simple API helper for backend requests
 export function getAPIBaseUrl(): string {
-  // Prefer NEXT_PUBLIC_API_BASE_URL if provided, fallback to local dev default
-  return process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000';
+  const base = process.env.NEXT_PUBLIC_API_BASE_URL || '';
+  if (typeof window !== 'undefined' || (base && !base.startsWith('/'))) return base;
+
+  // Server-side Wiki requests need a configured origin, never the incoming Host.
+  const site = process.env.NEXT_PUBLIC_SITE_URL;
+  if (!site) throw new Error('Set NEXT_PUBLIC_SITE_URL for a same-origin API or supply an absolute NEXT_PUBLIC_API_BASE_URL.');
+  return new URL(base || '/', site).href.replace(/\/$/, '');
 }
 
 // Build a standard pagination query string from page and pageSize
@@ -16,171 +17,105 @@ export function buildPaginationQuery(params?: { page?: number; pageSize?: number
   return qs ? `?${qs}` : '';
 }
 
-// Read a cookie value by name. Used for CSRF token.
-export function getCookie(name: string): string | null {
-  if (typeof document === 'undefined') return null;
-  const cookies = document.cookie ? document.cookie.split('; ') : [];
-  for (const cookie of cookies) {
-    const [key, ...rest] = cookie.split('=');
-    if (key === name) {
-      try {
-        return decodeURIComponent(rest.join('='));
-      } catch {
-        return rest.join('=');
-      }
-    }
-  }
-  return null;
-}
-
-// Ensure CSRF cookie exists for session-authenticated write operations
-export async function ensureCSRFCookie(): Promise<void> {
-  const existing = getCookie('csrftoken');
-  if (existing) return;
-  const base = getAPIBaseUrl();
-  try {
-    await fetch(`${base}/api/accounts/csrf/`, {
-      method: 'GET',
-      credentials: 'include',
-      headers: { 'Accept': 'application/json' },
-    });
-  } catch {
-    // Best-effort only; backend may set CSRF later or be unnecessary in some contexts
-  }
-}
-
-// HTTP error with status and response details for better downstream handling
 export class HttpError extends Error {
-  status: number;
-  url: string;
-  body: string;
-
-  constructor(method: string, url: string, status: number, body: string) {
-    super(`${method} ${url} failed: ${status} ${body}`);
+  constructor(
+    method: string,
+    readonly url: string,
+    readonly status: number,
+    readonly body: string,
+  ) {
+    super(`${method} ${url.split('?', 1)[0]} failed (${status})`);
     this.name = 'HttpError';
-    this.status = status;
-    this.url = url;
-    this.body = body;
   }
+}
+
+let apiToken: Promise<string> | undefined;
+const sessionChanges = new Set(['/api/accounts/login/', '/api/accounts/register/', '/api/accounts/logout/']);
+
+function csrfCookie() {
+  const prefix = 'csrftoken=';
+  return document.cookie.split(/;\s*/).find(c => c.startsWith(prefix))?.slice(prefix.length);
+}
+
+async function loadToken(): Promise<string> {
+  const { csrfToken } = await apiGet<{ csrfToken?: string }>('/api/accounts/csrf/', {
+    cache: 'no-store',
+  });
+  // During a rolling upgrade the older endpoint only sets a cookie.
+  const value = csrfToken || csrfCookie();
+  if (!value) throw new Error('CSRF token missing');
+  return value;
+}
+
+async function getCSRFToken(): Promise<string> {
+  // An app-domain cookie may belong to another service. Only the API can
+  // supply its host-only token. Keep it in memory for the current page.
+  const sameHost = new URL(getAPIBaseUrl(), location.origin).hostname === location.hostname;
+  if (sameHost) {
+    const cookie = csrfCookie();
+    if (cookie) return cookie;
+  }
+  apiToken ??= loadToken().then(
+    value => {
+      if (sameHost) apiToken = undefined;
+      return value;
+    },
+    error => {
+      apiToken = undefined;
+      throw error;
+    },
+  );
+  return apiToken;
+}
+
+type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+
+async function request(method: Method, path: string, body?: unknown, init?: RequestInit) {
+  const headers = new Headers(init?.headers);
+  headers.set('Accept', 'application/json');
+  if (method !== 'GET') headers.set('X-CSRFToken', await getCSRFToken());
+
+  const upload = body instanceof FormData;
+  if (upload) headers.delete('Content-Type');
+  else if (body !== undefined) headers.set('Content-Type', 'application/json');
+
+  return fetch(getAPIBaseUrl() + path, {
+    ...init,
+    method,
+    headers,
+    credentials: 'include',
+    body: upload ? body : JSON.stringify(body),
+  });
+}
+
+async function checkedRequest(method: Method, path: string, body?: unknown, init?: RequestInit) {
+  const response = await request(method, path, body, init);
+  if (response.status === 403 || (response.ok && sessionChanges.has(path))) apiToken = undefined;
+  if (!response.ok) {
+    throw new HttpError(method, getAPIBaseUrl() + path, response.status, await response.text());
+  }
+  return response;
 }
 
 export async function apiGet<T>(path: string, init?: RequestInit): Promise<T> {
-  const base = getAPIBaseUrl();
-  const url = `${base}${path}`;
-  const res = await fetch(url, {
-    method: 'GET',
-    credentials: 'include',
-    headers: {
-      'Accept': 'application/json',
-    },
-    ...init,
-  });
-  if (!res.ok) {
-    const text = await res.text();
-    throw new HttpError('GET', url, res.status, text);
-  }
-  return res.json();
+  return (await checkedRequest('GET', path, undefined, init)).json();
 }
 
 export async function apiPost<T>(path: string, body: unknown, init?: RequestInit): Promise<T> {
-  const base = getAPIBaseUrl();
-  const url = `${base}${path}`;
-  let csrftoken = getCookie('csrftoken');
-  if (!csrftoken) {
-    await ensureCSRFCookie();
-    csrftoken = getCookie('csrftoken');
-  }
-  const res = await fetch(url, {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      'Accept': 'application/json',
-      'Content-Type': 'application/json',
-      ...(csrftoken ? { 'X-CSRFToken': csrftoken } : {}),
-    },
-    body: JSON.stringify(body ?? {}),
-    ...init,
-  });
-  if (!res.ok) {
-    const text = await res.text();
-    throw new HttpError('POST', url, res.status, text);
-  }
-  return res.json();
+  return (await checkedRequest('POST', path, body ?? {}, init)).json();
 }
 
+export async function apiPatch<T>(path: string, body: unknown, init?: RequestInit): Promise<T> {
+  return (await checkedRequest('PATCH', path, body ?? {}, init)).json();
+}
 
 export async function apiDeleteVoid(path: string, init?: RequestInit): Promise<void> {
-  const base = getAPIBaseUrl();
-  const url = `${base}${path}`;
-  let csrftoken = getCookie('csrftoken');
-  if (!csrftoken) {
-    await ensureCSRFCookie();
-    csrftoken = getCookie('csrftoken');
-  }
-  const res = await fetch(url, {
-    method: 'DELETE',
-    credentials: 'include',
-    headers: {
-      'Accept': 'application/json',
-      ...(csrftoken ? { 'X-CSRFToken': csrftoken } : {}),
-    },
-    ...init,
-  });
-  if (!res.ok) {
-    const text = await res.text();
-    throw new HttpError('DELETE', url, res.status, text);
-  }
+  await checkedRequest('DELETE', path, undefined, init);
 }
 
-// CSRF-protected PATCH helper
-export async function apiPatch<T>(path: string, body: unknown, init?: RequestInit): Promise<T> {
-  const base = getAPIBaseUrl();
-  const url = `${base}${path}`;
-  let csrftoken = getCookie('csrftoken');
-  if (!csrftoken) {
-    await ensureCSRFCookie();
-    csrftoken = getCookie('csrftoken');
-  }
-  const res = await fetch(url, {
-    method: 'PATCH',
-    credentials: 'include',
-    headers: {
-      'Accept': 'application/json',
-      'Content-Type': 'application/json',
-      ...(csrftoken ? { 'X-CSRFToken': csrftoken } : {}),
-    },
-    body: JSON.stringify(body ?? {}),
-    ...init,
-  });
-  if (!res.ok) {
-    const text = await res.text();
-    throw new HttpError('PATCH', url, res.status, text);
-  }
-  return res.json();
-}
-
-// CSRF-protected multipart/form-data upload helper
-export async function apiUpload<T>(path: string, formData: FormData, init?: RequestInit): Promise<T> {
-  const base = getAPIBaseUrl();
-  const url = `${base}${path}`;
-  let csrftoken = getCookie('csrftoken');
-  if (!csrftoken) {
-    await ensureCSRFCookie();
-    csrftoken = getCookie('csrftoken');
-  }
-  const res = await fetch(url, {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      // Don't set Content-Type - browser will set it with boundary for multipart/form-data
-      ...(csrftoken ? { 'X-CSRFToken': csrftoken } : {}),
-    },
-    body: formData,
-    ...init,
-  });
-  if (!res.ok) {
-    const text = await res.text();
-    throw new HttpError('UPLOAD', url, res.status, text);
-  }
-  return res.json();
+export function uploadImage(file: File, folder: 'images' | 'avatars', signal?: AbortSignal) {
+  const data = new FormData();
+  data.append('image', file);
+  data.append('folder', folder);
+  return apiPost<{ url: string }>('/api/upload/image/', data, { signal });
 }

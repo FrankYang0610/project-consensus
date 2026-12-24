@@ -50,10 +50,13 @@
     "likes": "赞",
     "views": "浏览",
     "resultTitle": {
+      "commentOn": "评论：{{title}}",
+      "reviewOn": "点评：{{title}}",
       "userStats": "帖子：{{posts}} | 课程点评：{{reviews}}"
     }
   },
   "auth": {
+    "errorGeneric": "操作失败，请稍后重试。",
     "login": "登录",
     "logout": "登出",
     "profile": "个人资料",
@@ -120,6 +123,8 @@
     }
   },
   "post": {
+    "loading": "正在加载帖子…",
+    "saveFailed": "未能发布帖子，请重试。",
     "translate": "翻译",
     "translating": "翻译中...",
     "showOriginal": "原文",
@@ -204,7 +209,7 @@
     },
     "showReplies": "展开 {{count}} 条回复",
     "hideReplies": "收起回复",
-    "loadMore": "加载更多 ({{remaining}} 条)",
+    "loadMore": "加载更多回复",
     "loadRemaining": "加载剩余 {{count}} 条回复",
     "translate": "翻译",
     "showOriginal": "原文",
@@ -223,6 +228,11 @@
     "loadRepliesFailed": "加载回复失败"
   },
   "common": {
+    "imageUploadNotice": "图片会立即上传。即使尚未保存，拿到链接的人也能查看图片。",
+    "loading": "加载中…",
+    "like": "点赞",
+    "actionFailed": "未能保存更改，请重试。",
+    "close": "关闭",
     "note": "注意",
     "developmentNotice": "本网站正在积极开发中，界面和功能可能会频繁更改。",
     "loadFailedRetry": "加载失败 重新加载",
@@ -368,6 +378,8 @@
       "viewDetailedSyllabus": "查看详细课程大纲",
       "courseLinks": "课程链接",
       "noLinkAvailable": "暂无链接",
+      "voteFailed": "投票未保存，请重试。",
+      "loading": "正在加载课程…",
       "courseNotFound": "课程未找到。",
       "reviews": {
         "title": "点评",
@@ -421,6 +433,10 @@
       "repliesSection": "回复将显示在此处"
     },
     "reviewForm": {
+      "loading": "正在加载评价…",
+      "missing": "当前账号在这门课下没有可编辑的评价。",
+      "saveFailed": "保存失败，已保留当前草稿，请重试。",
+      "deleteFailed": "未能删除评价，请重试。",
       "title": "撰写课程点评",
       "editTitle": "编辑课程点评",
       "rating": "星级评分",
@@ -574,7 +590,12 @@
       "title": "个人资料",
       "desc": "更新你的昵称和头像。",
       "nickname": "昵称",
-      "avatarUrl": "头像 URL",
+      "avatarUrl": "头像",
+      "uploadAvatar": "上传头像",
+      "uploading": "正在上传…",
+      "removeAvatar": "移除头像",
+      "avatarHint": "请选择不超过 5 MB 的 JPEG、PNG、GIF 或 WebP 图片。",
+      "uploadFailed": "无法上传图片，请重试。",
       "pronouns": "代词",
       "preview": "预览",
       "saved": "个人资料已更新。",
@@ -597,7 +618,7 @@
     },
     "privacy": {
       "title": "隐私设置",
-      "desc": "控制哪些内容公开可见。",
+      "desc": "这些设置同时影响已有和新发布的内容。隐藏帖子后，图片链接仍可访问。",
       "items": {
         "showForumPostsPublicly": {
           "title": "公开展示我的论坛帖子",
@@ -609,7 +630,7 @@
         },
         "showCourseReviewsPublicly": {
           "title": "公开展示我的课程评价",
-          "desc": "允许他人查看你撰写的课程评价。"
+          "desc": "允许他人查看我的评价正文。隐藏评价后，打分仍计入总评分。"
         }
       },
       "saved": "隐私设置已保存。",
@@ -675,6 +696,7 @@
   "profile": {
     "title": "个人资料",
     "subtitle": "个人资料概览与近期活动",
+    "notFound": "找不到该用户",
     "notLoggedIn": "未登录",
     "actions": {
       "edit": "修改个人资料",
@@ -773,6 +795,8 @@
     }
   },
   "notifications": {
+    "unavailable": "此内容已不可见。",
+    "requireLogin": "请先登录以查看通知。",
     "bell": "通知",
     "title": "通知",
     "markAllRead": "全部标为已读",
@@ -800,6 +824,8 @@
     "imagesNotAllowed": "课程评价回复中不允许插入图片"
   },
   "translation": {
+    "tooLong": "内容过长，无法翻译。",
+    "rateLimited": "翻译次数已达上限，请稍后再试。",
     "targetLanguageRequired": "请选择目标语言",
     "unsupportedLanguage": "不支持所选的目标语言",
     "serviceUnavailable": "翻译服务暂时不可用，请稍后再试",

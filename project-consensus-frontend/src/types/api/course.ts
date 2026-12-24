@@ -29,22 +29,15 @@ export interface FetchCourseReviewsParams {
 // POST /api/courses/:id/reviews/ payload
 export interface CreateCourseReviewPayload {
   onlyText?: boolean;
-  overallRating?: number;
-  attributes?: { difficulty: string; workload: string; grading: string; gain: string };
+  overallRating?: number | null;
+  attributes?: { difficulty: string; workload: string; grading: string; gain: string } | null;
   content: string;
   isAnonymous?: boolean;
-  term?: { year: number; semester: 'spring' | 'summer' | 'fall' };
+  term?: { year: number; semester: 'spring' | 'summer' | 'fall' } | null;
 }
 
 // PATCH /api/reviews/:id/ payload
-export type UpdateCourseReviewPayload = Partial<{
-  content: string;
-  isAnonymous: boolean;
-  onlyText: boolean;
-  overallRating: number;
-  attributes: { difficulty: string; workload: string; grading: string; gain: string };
-  term: { year: number; semester: 'spring' | 'summer' | 'fall' };
-}>;
+export type UpdateCourseReviewPayload = Partial<CreateCourseReviewPayload>;
 
 // GET /api/replies/ query parameters
 export interface FetchReviewRepliesParams {

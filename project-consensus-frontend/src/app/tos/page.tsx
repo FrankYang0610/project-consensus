@@ -1,6 +1,5 @@
 "use client";
 
-import * as React from "react";
 import { SiteNavigation } from "@/components/SiteNavigation";
 import { useI18n } from "@/hooks/use-i18n";
 

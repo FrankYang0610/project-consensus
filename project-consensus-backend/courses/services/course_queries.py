@@ -5,6 +5,9 @@ from typing import TypedDict
 from django.db.models import Count
 
 
+NUMBERED_LEVELS = frozenset("123456")
+
+
 class DepartmentCount(TypedDict):
     name: str
     count: int
@@ -34,7 +37,7 @@ def get_departments_with_counts() -> list[DepartmentCount]:
             seen[key] = {"name": name, "count": int(item["count"])}
         else:
             # merge counts for case-insensitive duplicates
-            seen[key]["count"] = int(seen[key]["count"]) + int(item["count"]) 
+            seen[key]["count"] = int(seen[key]["count"]) + int(item["count"])
 
     return sorted(seen.values(), key=lambda d: str(d["name"]).lower())
 
@@ -68,7 +71,7 @@ def get_department_level_distribution(department_name: str) -> list[dict[str, in
     for item in levels_qs:
         level = str(item["level"]).strip()
         count = item["count"]
-        if level in {"1", "2", "3", "4", "5", "6"}:
+        if level in NUMBERED_LEVELS:
             levels_data.append({"level": level, "count": count})
         else:
             other_count += count

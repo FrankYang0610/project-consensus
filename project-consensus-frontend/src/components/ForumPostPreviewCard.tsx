@@ -1,5 +1,8 @@
 "use client";
 
+import { ForumAuthor } from "@/components/ForumAuthor";
+import { useForumCopy } from "@/hooks/use-forum-copy";
+import { UserAvatar } from "@/components/Avatar";
 import * as React from "react";
 import Link from "next/link";
 
@@ -21,13 +24,6 @@ import {
 } from "@/components/ui/card";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -35,10 +31,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 import { cn } from "@/lib/utils";
-import { stripHtmlTags, truncateHtmlContent } from "@/lib/html-utils";
+import { truncateHtmlContent } from "@/lib/html-utils";
 import { ForumPost } from "@/types";
 import { useI18n } from "@/hooks/use-i18n";
-import { useApp } from "@/contexts/AppContext";
+import { PreviewLikeButton } from "@/components/PreviewLikeButton";
 import { translateForumPost } from "@/lib/api/forum-post";
 import { useTranslation } from "@/hooks/use-translation";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -49,7 +45,7 @@ import { formatRelativeTime } from "@/lib/time-utils";
  */
 export interface ForumPostPreviewCardProps {
   post: ForumPost; // 帖子数据 / Post data
-  onLike?: (postId: string) => void; // 点赞回调函数（可选） / Like callback function (optional)
+  onLike: (postId: string) => Promise<void>;
   className?: string; // 自定义CSS类名（可选） / Custom CSS class name (optional)
   currentUserId?: string; // 当前用户ID（可选） / Current user ID (optional)
 }
@@ -62,52 +58,16 @@ export function ForumPostPreviewCard({
 }: ForumPostPreviewCardProps) {
   // i18n translation
   const { t, language } = useI18n();
-  const { isLoggedIn, openLoginModal } = useApp();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
-  const [showDialog, setShowDialog] = React.useState(false);
-  const [dialogMessage, setDialogMessage] = React.useState("");
-  const [dialogTitle, setDialogTitle] = React.useState("");
   // Controlled: derive from props
-  const isLiked = post.isLiked || false;
-  const likesCount = post.likesCount;
   const { isTranslated, isTranslating, data: translatedPost, error: translateError, handleTranslate } = useTranslation(
     () => translateForumPost(post.id, language),
-    language,
+    `${language}:${post.id}:${post.updatedAt}`,
   );
-  const [isCopySuccess, setIsCopySuccess] = React.useState(false);
-  const [isDropdownOpen, setIsDropdownOpen] = React.useState(false);
-
-  const handleLikeClick = () => {
-    if (!isLoggedIn) {
-      openLoginModal();
-      return;
-    }
-    onLike?.(post.id);
-  };
-
-
-  const handleCopyText = async (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    try {
-      const plainTextContent = stripHtmlTags(post.content);
-      const textToCopy = `${post.title}\n\n${plainTextContent}\n\n- ${post.author.name}`;
-      await navigator.clipboard.writeText(textToCopy);
-      setIsCopySuccess(true);
-      setIsDropdownOpen(false); // Close dropdown after copying
-      // Reset after 2 seconds
-      setTimeout(() => {
-        setIsCopySuccess(false);
-      }, 2000);
-    } catch (err) {
-      setDialogTitle("Error");
-      setDialogMessage(t('post.copyFailed'));
-      setShowDialog(true);
-    }
-  };
+  const { isDropdownOpen, setIsDropdownOpen, handleCopyText, isCopySuccess, copyFailed } = useForumCopy(post);
 
   const handleTranslateClick = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -127,56 +87,13 @@ export function ForumPostPreviewCard({
         <div className="flex items-start justify-between">
           <div className="flex items-center space-x-2 group">
             <div className="relative">
-              {post.isAnonymous ? (
-                <div className="w-8 h-8 rounded-full bg-gray-200 dark:bg-gray-700 flex items-center justify-center">
-                  <span className="text-gray-600 dark:text-gray-300 text-xs font-medium">
-                    {'?'}
-                  </span>
-                </div>
-              ) : (
-                <Link
-                  href={`/user/${post.author.id}`}
-                  className="block rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  {post.author.avatar ? (
-                    <img
-                      src={post.author.avatar}
-                      alt={post.author.name}
-                      className="w-8 h-8 rounded-full object-cover transition-transform duration-200 group-hover:scale-105 group-hover:ring-2 group-hover:ring-primary/30"
-                    />
-                  ) : (
-                    <div className="w-8 h-8 rounded-full bg-gray-200 dark:bg-gray-700 flex items-center justify-center transition-transform duration-200 group-hover:scale-105 ring-0 group-hover:ring-2 group-hover:ring-primary/30">
-                      <span className="text-gray-600 dark:text-gray-300 text-xs font-medium">
-                        {post.author.name.charAt(0).toUpperCase()}
-                      </span>
-                    </div>
-                  )}
-                </Link>
-              )}
+                <UserAvatar
+                  name={post.author.name} avatarUrl={post.author.avatar}
+                  userId={post.author.id} isAnonymous={post.isAnonymous} size={32} className="size-8 text-xs"
+                />
             </div>
             <div className="flex flex-col">
-              {post.isAnonymous ? (
-                <span className="text-sm font-medium text-foreground">
-                  {currentUserId && post.author.id === currentUserId
-                    ? `${post.author.name} (${t('common.anonymous')})`
-                    : t('common.anonymous')}
-                  {currentUserId && post.author.id === currentUserId && (
-                    <span className="text-muted-foreground"> ({t('common.me')})</span>
-                  )}
-                </span>
-              ) : (
-                <Link
-                  href={`/user/${post.author.id}`}
-                  className="text-sm font-medium text-left group-hover:text-primary group-hover:underline underline-offset-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  {post.author.name}
-                  {currentUserId && post.author.id === currentUserId && (
-                    <span className="text-muted-foreground"> ({t('common.me')})</span>
-                  )}
-                </Link>
-              )}
+              <ForumAuthor item={post} currentUserId={currentUserId} />
               <div className="flex items-center gap-1 text-xs text-muted-foreground flex-wrap">
                 <Calendar className="w-3 h-3" />
                 <span>{t("post.createdAt", { date: formatRelativeTime(post.createdAt, t, language) })}</span>
@@ -193,6 +110,7 @@ export function ForumPostPreviewCard({
       </CardHeader>
 
       <Link
+        prefetch={false}
         href={`/post/${post.id}`}
         className="block"
       >
@@ -247,18 +165,7 @@ export function ForumPostPreviewCard({
       <CardFooter className="pt-0 px-4 mt-auto">
         <div className="flex items-center justify-between w-full">
           <div className="flex items-center space-x-3">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={handleLikeClick}
-              className={cn(
-                "h-7 px-2 text-xs min-w-0",
-                isLiked && "text-red-500 hover:text-red-600"
-              )}
-            >
-              <Heart className={cn("w-3 h-3 mr-1 flex-shrink-0", isLiked && "fill-current")} />
-              <span className="truncate">{likesCount}</span>
-            </Button>
+            <PreviewLikeButton item={post} icon={Heart} onLike={onLike} />
 
             <span
               className={cn(
@@ -319,17 +226,9 @@ export function ForumPostPreviewCard({
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+          {copyFailed && <span role="alert" className="text-xs text-destructive">{t('post.copyFailed')}</span>}
         </div>
       </CardFooter>
-
-      <Dialog open={showDialog} onOpenChange={setShowDialog}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>{dialogTitle}</DialogTitle>
-            <DialogDescription>{dialogMessage}</DialogDescription>
-          </DialogHeader>
-        </DialogContent>
-      </Dialog>
     </Card>
   );
 }
