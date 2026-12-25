@@ -1,6 +1,6 @@
 # 教师更新的生产合入计划
 
-本文件供共同负责人审阅。当前只交付公开代码分支，下列生产步骤均待批准和执行。生产库保留现有 UUID、历史课程与用户数据。
+本文件供共同负责人审阅。以下生产步骤均待批准和执行。生产库保留现有 UUID、历史课程与用户数据。
 
 ## 1. 先确定发布范围
 
@@ -9,19 +9,29 @@
 | 代码审查人 | 阅读[安全更新报告](security-update.md)，确认旧客户端兼容、历史内容可见性、图片处理与新增权限。核对实际 diff 和 CI。 | 公开 PR 审批记录、通过的合并树版本 |
 | 数据维护人 | 核实私有来源清单、审核决定、未采用记录、目标院系及旧课程创建身份。 | 版本、哈希、批准范围和未决名单的私有回执 |
 | 部署维护人 | 核实活动 Web 与 Worker、数据制品、实际迁移记录、备份可恢复性及运行参数。 | 私有候选镜像摘要、隔离恢复对账、回滚和暂停安排 |
-| 发布负责人 | 汇总前述结果，确认执行窗口及各阶段复核人。 | 合并 `prod` 前明确放行，教师写入另行批准 |
+| 发布负责人 | 汇总前述结果，确认执行窗口及目标计划复核人。 | 合并 `prod` 前明确放行，教师写入另行批准 |
 
 **当前不能省略的数据审批。** 188 份来源、6,553 行已通过文件和数量校验。原质量记录只覆盖较早的 185 份。`integrity_verified=true` 与 `recorded_release_gate_verified=false` 可以同时成立。逐文件确认新增和变更范围，补齐审批或明确排除后再发布。部分旧证明只有摘录，早期缺少收据哈希的记录只能说明本次冻结时的字节状态。继续隔离未获批准的身份。
 
 ## 2. 从公开仓到部署仓
 
-1. **公开代码审查。** 本轮目标是 `dev/jimyang`，保留 `ac0408d` 的 gitlink 和原 `.gitmodules`。审查通过后再由负责人创建指向公开 `main` 的 PR。以当时两端的最新 SHA 重新核对文件差异、CI 和拟合并树，不把本地旧候选分支整段推上去。
-2. **私有数据单独发布。** 在私有数据仓运行 `python3 -B teacher_refresh/verify_sources.py`，核对审核包与来源清单。独立审批并发布数据提交，验证有权限的干净检出能取得对应对象和完整 LFS 内容。需要更新公开仓指针时，另作只改 gitlink 的提交和审查，等待合入后再同步部署仓。私有教师发行包、计划、原始证据和转储不得进入公开仓。
-3. **同步部署仓。** 在独立的 deployment 检出确认公开项目是上游，推送目标是私有代码仓。记录私有 `main`、`prod` 和公开合入 SHA。在私有 `main` 集成已审的公开变更，保留部署仓自己的启动、环境、构建、`.gitattributes` 和数据库目录规则。使用该仓的 LFS 普通文件布局替换上游子模块入口，按批准清单放入 JSON。不要从公开检出覆盖整个私有目录。
-4. **核实实际镜像。** 检查 `git ls-files --stage -- project-consensus-backend/database`。部署路径应为实际文件，不能只剩模式 `160000` 的子模块记录。运行 `git lfs ls-files`、`git lfs fsck`，重新检出候选并从构建产物解析 JSON，核对文件哈希、记录数和审核包依赖。教师 JSON 不能替代包含逐条审核的冻结包。
-5. **准备私有 PR。** 推送已获批准的私有 `main`，创建 `main → prod` PR。核对真实合并树、Web 和 Worker 镜像、锁文件、历史迁移和当前业务指纹。确认合并是否即触发 Railway 部署。完成以下预检及副本演练以前不合并。
+1. 私有数据仓先运行 `python3 -B teacher_refresh/verify_sources.py` 核对冻结来源。核实 `releases/polyu-teacher-updates-2026-12-25.json` 的版本和文件 SHA-256，再提交到私有数据仓 `main`。原始审核、十阶段运行和导出只在私有本地环境进行，见[模拟手册](simulated-migration.md)。
+2. 确认私有提交在远端可取后，公开仓 `dev/jimyang` 将 `project-consensus-backend/database` 的 gitlink 指向该提交，连同代码、测试和文档审查后合入 `main`。保持 `.gitmodules` 原样。公开仓不包含数据文件、计划、审核材料或数据库备份。
+3. 在独立 deployment 检出核实上下游和提交，私有 `main` 同步已审的公开代码。若合入 `prod` 会冲突或改动其数据目录，从当前 `prod` 建临时发布分支再合入 `main`。保留生产的整个 `project-consensus-backend/database/` 目录和打包规则。解决目录与 gitlink 的冲突后，只将获准的单文件作为普通 Git 文件放入 `project-consensus-backend/catalog_updates/polyu-teacher-updates-2026-12-25.json`。核对构建上下文包含此文件。
+4. 审查指向 `prod` 的私有 PR 的实际合并结果。从独立私有回执取得获批文件的 `TEACHER_SHA256`。以下命令从部署仓根目录运行，`PROD_BASE` 指向本次合并前确切的生产提交，`CANDIDATE` 指向拟部署的合并提交。生产分支有更新时重做检查。
 
-**课程边界。** 历史私有默认课程文件曾有 7,981 条精简记录，公开初始 `ac0408d` 是 21,999 条原始变体，包含原有暑期。旧精简程序曾漏掉跨分块的记录，导致 55 个课程代码与学期组合缺失。先对比当前私有文件哈希及真实库状态。此次保留私有部署现用课程文件和数据库中的课程，禁止重跑精简、替换课程默认文件或执行 `sync_courses`。这项差异留待课程专项处理。7,981 这个文件条数与模拟中教师字段变更数恰好相同，统计对象不同。
+```bash
+set -eu
+DB_DIR=project-consensus-backend/database
+UPDATE=project-consensus-backend/catalog_updates/polyu-teacher-updates-2026-12-25.json
+test "$(git rev-parse "$PROD_BASE:$DB_DIR")" = "$(git rev-parse "$CANDIDATE:$DB_DIR")"
+test "$(git cat-file -t "$CANDIDATE:$DB_DIR")" = tree
+test "$(git cat-file -t "$CANDIDATE:$UPDATE")" = blob
+FILE_SHA=$(git show "$CANDIDATE:$UPDATE" | python -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')
+test "$FILE_SHA" = "${TEACHER_SHA256:?}"
+```
+
+只检查文件路径或大小无法识别 LFS 指针。再核实实际镜像中的文件。原课程、所有学期和已上线的课程教师关系原样保留。本次禁止调用课程同步或重跑课程初始化。
 
 ## 3. 查明线上真实状态
 
@@ -44,35 +54,11 @@ python -B manage.py shell -c 'from django.db import connection; print(connection
 | 有业务记录却缺少任一历史导入，或发现未知迁移、重复课程身份 | 暂停升级，保留现场，调查真实历史和约束。禁止删除迁移记录、自动 `--fake` 或回退重导。 |
 | 连接到了意外的空库 | 先查服务、环境和数据库别名。不能在生产升级里借机初始化。 |
 
-## 4. 一致性备份与隔离验收
+## 4. 备份与执行窗口
 
-由有权限的维护人制作 PostgreSQL 一致性备份。记录时间、服务端及客户端版本、活动提交、备份 SHA-256。使用受控的 libpq 服务配置，源账号只读且能导出完整数据。恢复账号只能访问新建的隔离数据库。先在平台上核实两个连接实际指向不同实例或库，名称不同本身不足以证明隔离。
+在 Railway 的目标 PostgreSQL 服务上确认近期可恢复的备份和覆盖时点，记录备份标识、恢复权限和恢复时新增用户数据的处理办法。应用版本回滚不会撤销教师写入。生产数据留在受控环境，无需下载到开发机。需要演练恢复时使用平台内的隔离目标，隔离缓存、邮件、任务和外部写入。
 
-```bash
-set -eu
-umask 077
-: "${BACKUP_DIR:?}" "${PRODUCTION_READ_SERVICE:?}" "${ISOLATED_RESTORE_SERVICE:?}"
-test "$PRODUCTION_READ_SERVICE" != "$ISOLATED_RESTORE_SERVICE"
-mkdir -m 700 "$BACKUP_DIR"
-PGSERVICE="$PRODUCTION_READ_SERVICE" pg_dump -Fc -f "$BACKUP_DIR/production.dump"
-shasum -a 256 "$BACKUP_DIR/production.dump" >"$BACKUP_DIR/production.sha256"
-pg_restore --list "$BACKUP_DIR/production.dump" >"$BACKUP_DIR/contents.txt"
-```
-
-检查备份清单后，在隔离环境中执行。禁止在真实库运行恢复命令。演练省略角色与授权，正式灾难恢复另保留角色和权限方案。
-
-```bash
-shasum -a 256 -c "$BACKUP_DIR/production.sha256"
-test "$(PGSERVICE="$ISOLATED_RESTORE_SERVICE" psql -XAt -v ON_ERROR_STOP=1 \
-  -c "SELECT count(*) FROM pg_catalog.pg_tables WHERE schemaname !~ '^pg_' AND schemaname <> 'information_schema'")" = 0
-pg_restore --dbname="service=$ISOLATED_RESTORE_SERVICE" --single-transaction \
-  --exit-on-error --no-owner --no-privileges "$BACKUP_DIR/production.dump"
-```
-
-- 参见 [pg_dump](https://www.postgresql.org/docs/17/app-pgdump.html) 和 [pg_restore](https://www.postgresql.org/docs/17/app-pgrestore.html)。按实际 PostgreSQL 版本复核工具兼容性。核验恢复后的约束、序列、迁移记录、UUID、授课关系和用户内容。脱敏不能破坏引用关系。
-- 隔离缓存、任务队列、用户会话、邮件和外部写入。先运行与生产一致的旧代码建立基线，再切到最终私有候选。为演练和生产各自设置独立且稳定的 `CATALOG_TARGET_REALM`。不得使用模拟目录快照覆盖真实副本。
-- 只复用[模拟手册](simulated-migration.md)中的预检、向前升级、逐阶段审核与对账步骤。不要在真实副本执行其中的本地建库、目录恢复或开发重置。确认执行过的阶段及账本，尤其复核末阶段涉及的八个历史课程创建档案。迁移及方案应以实际库为准。
-- 演练后检查完整教师、课程及用户数据差异，复核 API 和页面，重复预览应无实质写入。测试中途失败、并发评价和管理员修改。任何未经说明的差异都暂停合并。
+设置独立、稳定的 `CATALOG_TARGET_REALM` 标识这套生产库，演练环境使用不同值。审核过的计划同时绑定目标实例、连接、代码及具体差异。安排低流量窗口。同步会锁定教师、来源绑定和任职证据表，相关写入可能等待。三次本地模拟中两段账本内部写入时间合计约 13 至 22 秒，未计入全部校验与加锁时间。实际生产耗时需在目标环境测量。
 
 ## 5. 合并与 Railway 发布窗口
 
@@ -95,13 +81,43 @@ python -B manage.py catalog_preflight --database default --json
 
 确认新 Web、Worker 都运行预期版本，旧导入未重跑。Django 依据[迁移历史和依赖图](https://docs.djangoproject.com/en/5.2/topics/migrations/)判断待执行操作。生产不临时生成迁移。
 
-**教师数据独立执行。** [Railway Pre-deploy](https://docs.railway.com/deployments/pre-deploy-command) 使用独立容器，文件变化不保留且卷未挂载。不要在这里等待人工审核或保存计划。使用有私有持久存储的专用发布任务，每阶段固定目标、端点、代码和审核包，重新生成目标计划，经复核后才应用。严禁复制本地 UUID 计划到生产、在应用启动时同步或一次自动执行全部阶段。
+### 单独执行教师更新
+
+使用已部署同一版本的后端实例，在后端目录执行。只需要获批的一个 JSON。不要把命令挂在 Web、Worker、常规构建或每次 Pre-deploy 中。先核对目标和版本，再在同一实例、同一会话内操作。计划仅保存在此实例的私有临时目录，实例更换、计划丢失或目标变化都应重新预览。
+
+`TEACHER_SHA256` 是本次会话从私有发行回执取得的**文件**哈希，区别于 JSON 内的内容摘要。请勿从待验文件临时计算后当作批准值。
+
+```bash
+set -eu
+umask 077
+: "${CATALOG_TARGET_REALM:?}" "${TEACHER_SHA256:?}"
+RUN_ROOT=$(mktemp -d)
+SOURCE=catalog_updates/polyu-teacher-updates-2026-12-25.json
+python -B manage.py sync_teacher_release --source "$SOURCE" \
+  --database default --expected-sha256 "$TEACHER_SHA256" \
+  --dry-run --plan-out "$RUN_ROOT/preview.json" --json
+```
+
+核对输出的指纹和数量，在私有环境复核计划中的 UUID、具体字段、院系、清空项和来源归属。预览无变更即可停止。冲突需回到本地核实原因，不得直接编辑计划。只有确认该库上的具体差异符合审批范围后才执行下一段。
+
+```bash
+python -B manage.py sync_teacher_release --source "$SOURCE" \
+  --database default --expected-sha256 "$TEACHER_SHA256" \
+  --apply --apply-plan "$RUN_ROOT/preview.json" --json
+```
+
+记录返回的所有 `run_id`，分别对应资料和证据、院系。两者在同一事务内提交，只创建有变化的账本。确认提交后缓存状态成功，再独立复跑预览。预期除 `matched_teachers` 外全部计数为零。
+
+```bash
+python -B manage.py sync_teacher_release --source "$SOURCE" \
+  --database default --expected-sha256 "$TEACHER_SHA256" --dry-run --json
+```
 
 ## 6. 验收、暂停与恢复
 
-每阶段保存实际提交、镜像、来源及审核哈希、目标标识、计划指纹、`run_id`、修改字段、绑定和提交后状态。逐一核对教师列表、详情、搜索、院系、分页、课程中的教师和旧课程反查。按时间和账本区分合法用户写入，不能要求持续营业的整库哈希静止。不得用模拟数量作为强制生产目标。
+保存实际提交、镜像、批准的文件哈希、目标标识、计划指纹、各 `run_id`、修改字段、绑定和提交后状态。逐一核对教师列表、详情、搜索、院系、分页、课程中的教师和旧课程反查。按时间和账本区分合法用户写入，不能要求持续营业的整库哈希静止。不得用模拟数量作为强制生产目标。
 
-- **提交之前失败**　核对事务已回滚、该计划无成功账本。解决根因后从这个阶段新建计划，不重放前序阶段。
+- **提交之前失败**　核对事务已回滚、该计划无成功账本。解决根因后重新预览，再按新计划重试。
 - **状态未知**　先按目标、指纹和运行号核账。若数据库已提交而缓存处理未完成，修复后处理、核对缓存和业务值，不能把命令失败当成整笔回滚。
 - **已提交的资料错误**　优先安排审核后的前向修复。需撤销时先做下列字段补偿预览。仅接管仍等于该次写入值且后续未接管的允许字段。院系仅由相应院系账本补偿。检查所有跳过项，不清除绑定、任职证据、授课关系或用户写入。
 

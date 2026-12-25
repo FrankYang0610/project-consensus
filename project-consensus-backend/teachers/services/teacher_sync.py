@@ -531,29 +531,35 @@ def synchronize_teachers(source: TeacherSource, *, database: str = "default", re
         }
         current = build_teacher_plan(source, database=database)
         assert_reviewed_plan(reviewed_plan, current)
-        run = begin_run("teachers", current, database)
-        payload = current["payload"]
-        for change in payload["changes"]:
-            teacher = locked_teachers[change["teacher_id"]]
-            for field, value in change["after"].items():
-                setattr(teacher, field, value)
-            teacher.updated_at = timezone.now()
-            teacher.save(using=database, update_fields=[*change["after"], "updated_at"])
-            record_change(run, "teachers.Teacher", str(teacher.pk), change["before"], change["after"], change["evidence"], database)
-        for values in payload["bindings"]:
-            binding = TeacherSourceBinding.objects.using(database).create(**values)
-            binding_ids[binding.relation_key, binding.context_digest] = binding.pk
-            record_change(run, "teachers.TeacherSourceBinding", str(binding.pk), {}, values, values["evidence"], database)
-        for values in payload["observations"]:
-            evidence = TeacherAppointmentEvidence.objects.using(database).create(
-                binding_id=binding_ids[values["relation_key"], values["context_digest"]],
-                source_sha256=values["source_sha256"],
-                observation_digest=values["observation_digest"],
-                observation=values["observation"],
-            )
-            record_change(run, "teachers.TeacherAppointmentEvidence", str(evidence.pk), {}, values, {"teacher_id": values["teacher_id"]}, database)
-        finalize_run(run, payload["counts"], database)
+        run = write_teacher_plan(current, locked_teachers, binding_ids, database)
         commit_cache(run, invalidate_teacher_directory, database)
     run.refresh_from_db(using=database)
     return {"mode": "apply", "run_id": str(run.pk), "postprocess_status": run.postprocess_status,
             "postprocess_error": run.postprocess_error, "plan": current}
+
+
+def write_teacher_plan(plan, locked_teachers, binding_ids, database):
+    """Persist a verified plan within the caller's catalog transaction."""
+    run = begin_run(plan["kind"], plan, database)
+    payload = plan["payload"]
+    for change in payload["changes"]:
+        teacher = locked_teachers[change["teacher_id"]]
+        for field, value in change["after"].items():
+            setattr(teacher, field, value)
+        teacher.updated_at = timezone.now()
+        teacher.save(using=database, update_fields=[*change["after"], "updated_at"])
+        record_change(run, "teachers.Teacher", str(teacher.pk), change["before"], change["after"], change["evidence"], database)
+    for values in payload.get("bindings", []):
+        binding = TeacherSourceBinding.objects.using(database).create(**values)
+        binding_ids[binding.relation_key, binding.context_digest] = binding.pk
+        record_change(run, "teachers.TeacherSourceBinding", str(binding.pk), {}, values, values["evidence"], database)
+    for values in payload.get("observations", []):
+        evidence = TeacherAppointmentEvidence.objects.using(database).create(
+            binding_id=binding_ids[values["relation_key"], values["context_digest"]],
+            source_sha256=values["source_sha256"],
+            observation_digest=values["observation_digest"],
+            observation=values["observation"],
+        )
+        record_change(run, "teachers.TeacherAppointmentEvidence", str(evidence.pk), {}, values, {"teacher_id": values["teacher_id"]}, database)
+    finalize_run(run, payload["counts"], database)
+    return run

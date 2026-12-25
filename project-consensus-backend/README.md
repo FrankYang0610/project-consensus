@@ -25,8 +25,9 @@ For deployment, provide configuration through the service. See
 
 For an existing database, verify the migration history and the approved forward
 plan first. When both historical catalog imports are already applied, ordinary
-`migrate` skips them. Use the reviewed sync commands separately to apply teacher
-updates. Direct `migrate` also stops before a pending legacy import if the
+`migrate` skips them. Apply the reviewed JSON separately using
+[`sync_teacher_release`](../documentations/production-plan.md#单独执行教师更新).
+Direct `migrate` also stops before a pending legacy import if the
 target table is already populated. Investigate the migration records on an
 isolated restore before proceeding. A checkout without the private data can
 also run schema-only CI.
@@ -64,10 +65,10 @@ Only the verified historical JSON is installed under `database/`; the required
 LFS object must already exist locally. Save the generated
 `catalog-initialization-manifest.json` beside the test report.
 
-The legacy
-matching algorithm can assign different teacher links on a fresh run. Keep
-the reviewed `teacher-source-manifest.json` and its rosters for incremental
-sync. Running the original teacher import against that directory would
+The legacy matching algorithm can assign different teacher links on a fresh
+run. Keep `teacher-source-manifest.json` and the reviewed rosters in the private
+local build environment. Only the exported JSON and its independently approved
+SHA-256 are needed for the target command. Seeding from modern rosters would
 truncate URLs and discard repeated email entries. Django checks for that
 mistake before applying the seed, including when only roster files are deployed.
 

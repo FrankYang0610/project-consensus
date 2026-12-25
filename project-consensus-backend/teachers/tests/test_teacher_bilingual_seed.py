@@ -10,7 +10,7 @@ from django.test import SimpleTestCase, TestCase, TransactionTestCase
 
 from core.models import CatalogDatabaseIdentity, CatalogSyncChange, CatalogSyncRun
 from teachers.models import Teacher, TeacherSourceBinding, TeacherAppointmentEvidence
-from teachers.services import teacher_legacy_seed as legacy, teacher_source, teacher_sync, teacher_sync_contracts
+from teachers.services import teacher_legacy_seed as legacy, teacher_source, teacher_sync
 from teachers.services.teacher_review import compile_teacher_review, prepare_reviewed_teacher_source
 from teachers.services.teacher_source import PROFILE_FIELDS, TeacherSyncError, digest, load_teacher_source
 from teachers.tests.test_teacher_sync import SourceMixin
@@ -138,13 +138,12 @@ class BilingualSeedPureTests(BilingualFixtureMixin, SourceMixin, SimpleTestCase)
             with self.assertRaisesRegex(TeacherSyncError,"binding points to another"):self.resolve_bilingual(source,review,records,bindings=[binding])
             binding.teacher_id=uid;self.assertEqual(self.resolve_bilingual(source,review,records,bindings=[binding])[1],state)
 
-    def test_proof_kind_cannot_masquerade_as_resource_and_R5_contract_is_teacher_only(self):
-        source,review,records=self.bilingual_fixture(persist=False);review["decisions"][0]["target_legacy_seed"]["proof"]["kind"]="reviewed_official_resource_continuity_v1"
-        with self.assertRaises(TeacherSyncError):self.resolve_bilingual(source,review,records)
-        c=teacher_sync_contracts
-        self.assertIn(("teachers",1,c.TEACHER_RELEASE_R5),c.HISTORICAL_CONTRACTS)
-        self.assertNotIn(("teacher_departments",1,c.TEACHER_RELEASE_R5),c.HISTORICAL_CONTRACTS)
-        self.assertNotIn(("teacher_identity_supplement",1,c.TEACHER_RELEASE_R5),c.HISTORICAL_CONTRACTS)
+    def test_proof_kind_cannot_masquerade_as_resource(self):
+        source, review, records = self.bilingual_fixture(persist=False)
+        proof = review["decisions"][0]["target_legacy_seed"]["proof"]
+        proof["kind"] = "reviewed_official_resource_continuity_v1"
+        with self.assertRaises(TeacherSyncError):
+            self.resolve_bilingual(source, review, records)
 
 
 class BilingualSeedReviewTests(BilingualFixtureMixin, SourceMixin, TestCase):
