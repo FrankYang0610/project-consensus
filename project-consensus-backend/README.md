@@ -19,7 +19,8 @@ override the container names, ports and URLs together as described in the
 [operations guide](README.celery-and-ops.md).
 
 For deployment, provide configuration through the service. See
-[.env.example](.env.example) and [the teacher release guide](teachers/INCREMENTAL_SYNC.md).
+[.env.example](.env.example), the [Vercel and Railway release workflow](../documentations/production-plan.md#2-从公开仓到部署仓)
+and the [teacher release guide](teachers/INCREMENTAL_SYNC.md).
 
 #### Choose the catalog initialization path
 

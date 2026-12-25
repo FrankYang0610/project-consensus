@@ -9,29 +9,108 @@
 | 代码审查人 | 阅读[安全更新报告](security-update.md)，确认旧客户端兼容、历史内容可见性、图片处理与新增权限。核对实际 diff 和 CI。 | 公开 PR 审批记录、通过的合并树版本 |
 | 数据维护人 | 核实私有来源清单、审核决定、未采用记录、目标院系及旧课程创建身份。 | 版本、哈希、批准范围和未决名单的私有回执 |
 | 部署维护人 | 核实活动 Web 与 Worker、数据制品、实际迁移记录、备份可恢复性及运行参数。 | 私有候选镜像摘要、隔离恢复对账、回滚和暂停安排 |
-| 发布负责人 | 汇总前述结果，确认执行窗口及目标计划复核人。 | 合并 `prod` 前明确放行，教师写入另行批准 |
+| 发布负责人 | 汇总前述结果，确认执行窗口及目标计划复核人。 | 分别批准部署仓 `main` 和 `prod` 的发布，教师写入另行批准 |
 
 **当前不能省略的数据审批。** 188 份来源、6,553 行已通过文件和数量校验。原质量记录只覆盖较早的 185 份。`integrity_verified=true` 与 `recorded_release_gate_verified=false` 可以同时成立。逐文件确认新增和变更范围，补齐审批或明确排除后再发布。部分旧证明只有摘录，早期缺少收据哈希的记录只能说明本次冻结时的字节状态。继续隔离未获批准的身份。
 
 ## 2. 从公开仓到部署仓
 
-1. 私有数据仓先运行 `python3 -B teacher_refresh/verify_sources.py` 核对冻结来源。核实 `releases/polyu-teacher-updates-2026-12-25.json` 的版本和文件 SHA-256，再提交到私有数据仓 `main`。原始审核、十阶段运行和导出只在私有本地环境进行，见[模拟手册](simulated-migration.md)。
-2. 确认私有提交在远端可取后，公开仓 `dev/jimyang` 将 `project-consensus-backend/database` 的 gitlink 指向该提交，连同代码、测试和文档审查后合入 `main`。保持 `.gitmodules` 原样。公开仓不包含数据文件、计划、审核材料或数据库备份。
-3. 在独立 deployment 检出核实上下游和提交，私有 `main` 同步已审的公开代码。若合入 `prod` 会冲突或改动其数据目录，从当前 `prod` 建临时发布分支再合入 `main`。保留生产的整个 `project-consensus-backend/database/` 目录和打包规则。解决目录与 gitlink 的冲突后，只将获准的单文件作为普通 Git 文件放入 `project-consensus-backend/catalog_updates/polyu-teacher-updates-2026-12-25.json`。核对构建上下文包含此文件。
-4. 审查指向 `prod` 的私有 PR 的实际合并结果。从独立私有回执取得获批文件的 `TEACHER_SHA256`。以下命令从部署仓根目录运行，`PROD_BASE` 指向本次合并前确切的生产提交，`CANDIDATE` 指向拟部署的合并提交。生产分支有更新时重做检查。
+| 仓库和分支 | 发布职责 | `project-consensus-backend/` 下的数据 |
+| --- | --- | --- |
+| 公开仓 `main` | 审查并固定代码版本 | `database` 是私有数据仓的 Git 指针 |
+| 部署仓 `main` | Vercel 前端生产发布 | 只同步代码，移除指针，不带 `database/` 和 `catalog_updates/` |
+| 部署仓 `prod` | Railway 后端生产发布 | 保留整棵原有 `database/`，另在 `catalog_updates/` 增加获准的普通 JSON |
+
+两个生产入口分别审批。建议对两个分支都配置[保护规则](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)，要求 PR 审查和 CI，禁止强推。前端能先验证旧 API，后端可在备份和迁移窗口就绪后发布。
+
+[Vercel 的子模块支持](https://vercel.com/docs/builds/build-features#git-submodules)要求公开 HTTP 访问，Railway 构建也不依赖私有子模块或 LFS 下载。两个部署分支沿用 `prod` 的空 `.gitmodules`。首次转换只在前端候选里移除 Git 指针，避免把指针与生产同名目录合并。
+
+**发布前**核对 Vercel 生产分支、[前端根目录和目录外文件访问](https://vercel.com/docs/monorepos/monorepo-faq)，限制后端候选的[预览部署](https://vercel.com/docs/project-configuration/git-configuration)。分支共用仓库权限和历史。核实 Railway Web 和 Worker 的[部署分支、等待 CI 设置](https://docs.railway.com/deployments/github-autodeploys)及[根目录和监听路径](https://docs.railway.com/deployments/monorepo)，覆盖后端代码与发行文件。仅改监听路径无法控制同一次提交里两个服务的放行顺序。
+
+### 固定来源和远端
+
+1. 在私有数据仓运行 `python3 -B teacher_refresh/verify_sources.py`。按[模拟手册](simulated-migration.md)在本地审核、导出、验收，记录 `releases/polyu-teacher-updates-2026-12-25.json` 的文件 SHA-256。确认数据提交可从私有远端取得。大文件可在来源仓使用 LFS。发行 JSON 按普通文件提交。
+2. 公开仓 `dev/jimyang` 只提交代码、测试、文档及数据指针，经 PR 合入公开 `main`。私有数据、证据与计划不进入公开仓。确认合并版本包含 `sync_teacher_release`。
+3. 在独立部署仓核实 `origin` 的读写地址均为私有部署仓，`upstream` 为公开仓。下文 `PUBLIC` 指向审核后的公开代码根目录，`DEPLOY` 指向部署仓根目录。两者均用绝对路径。使用完整 Git 历史和 Python 3.13。
 
 ```bash
 set -eu
-DB_DIR=project-consensus-backend/database
-UPDATE=project-consensus-backend/catalog_updates/polyu-teacher-updates-2026-12-25.json
-test "$(git rev-parse "$PROD_BASE:$DB_DIR")" = "$(git rev-parse "$CANDIDATE:$DB_DIR")"
-test "$(git cat-file -t "$CANDIDATE:$DB_DIR")" = tree
-test "$(git cat-file -t "$CANDIDATE:$UPDATE")" = blob
-FILE_SHA=$(git show "$CANDIDATE:$UPDATE" | python -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')
-test "$FILE_SHA" = "${TEACHER_SHA256:?}"
+umask 077
+TOOL="${PUBLIC:?}/project-consensus-backend/scripts/prepare_deployment.py"
+RUN=$(mktemp -d)
+refresh_refs() {
+  git -C "${DEPLOY:?}" fetch --no-recurse-submodules origin \
+    refs/heads/main:refs/remotes/origin/main refs/heads/prod:refs/remotes/origin/prod
+  git -C "$DEPLOY" fetch --no-recurse-submodules upstream refs/heads/main:refs/remotes/upstream/main
+}
+refresh_refs
+git -C "$DEPLOY" log -1 --oneline upstream/main
 ```
 
-只检查文件路径或大小无法识别 LFS 指针。再核实实际镜像中的文件。原课程、所有学期和已上线的课程教师关系原样保留。本次禁止调用课程同步或重跑课程初始化。
+[准备工具](../project-consensus-backend/scripts/prepare_deployment.py)只读取已获取的远端引用，在新工作目录里创建 `review/<目标>-<目录名>` 分支并暂存候选。工具不提交、不推送、不发布。以下命令分阶段运行，每次用新目录名。检查输出中的基准、来源、数据提交和目录哈希，遇到其他冲突或独有代码先核实，禁止整树覆盖。
+
+### 第一次审批与 Vercel
+
+```bash
+WEB="$RUN/web-$(basename "$RUN")"
+python3 "$TOOL" main --repo "$DEPLOY" --worktree "$WEB"
+git -C "$WEB" diff --cached --stat
+```
+
+核对所有改动后再提交。重新获取引用，验证失败时先查分支变化。
+
+```bash
+git -C "$WEB" commit -m "release: sync reviewed code for Vercel"
+refresh_refs
+python3 "$TOOL" main --repo "$DEPLOY" --verify "$(git -C "$WEB" rev-parse HEAD)"
+```
+
+仅向私有 `origin` 推送工具列出的 `review/main-*` 分支，提交指向私有 `main` 的 PR。两次私有 PR 均选择 [Create a merge commit](https://docs.github.com/en/pull-requests/reference/pull-request-merges)，避免 squash 或 rebase 改写合并历史。工具通过共同祖先定位前端已采用的公开版本，即使此时公开 `main` 已经前进。若仅更新数据指针，前端最终文件可能完全相同，仍要保留合并历史。按下文核对 PR 合并树后再批准。确认 Vercel 实际生产提交、域名和旧 API 兼容性，再开始第二步。
+
+### 第二次审批与 Railway
+
+`TEACHER_RELEASE` 指向本地私有数据仓 `releases/` 下的获准文件，`TEACHER_SHA256` 来自独立私有回执。仅发布代码时从下列函数中移除 `--teacher-release` 和 `--expected-sha256` 两个参数及其值，并跳过教师写入。
+
+```bash
+refresh_refs
+API="$RUN/api-$(basename "$RUN")"
+prepare_api() {
+  python3 "$TOOL" prod --repo "$DEPLOY" "$@" \
+    --teacher-release "${TEACHER_RELEASE:?}" --expected-sha256 "${TEACHER_SHA256:?}"
+}
+prepare_api --worktree "$API"
+git -C "$API" diff --cached --stat
+git -C "$API" diff --cached --exit-code -- project-consensus-backend/database
+```
+
+核对候选代码和新增文件。工具校验数据提交内的文件、批准的文件哈希及实际 Git 内容，拒绝覆盖既有发行文件或写入 LFS 指针。同步命令负责完整内容校验及目标库预览。
+
+```bash
+git -C "$API" commit -m "release: prepare approved Railway deployment"
+refresh_refs
+prepare_api --verify "$(git -C "$API" rev-parse HEAD)"
+```
+
+仅推送 `review/prod-*` 到私有 `origin`，提交指向 `prod` 的 PR。合并前完成第 3 至 5 节的检查和审批。核实实际镜像中的 JSON 哈希与回执一致。禁止反向合并 `prod` 到 `main`，禁止将私有部署分支推回公开仓。课程、学期及授课关系原样保留，不运行课程同步或重跑初始化。
+
+### 两次 PR 都要核验的合并结果
+
+在对应候选检出中执行 `git push origin HEAD` 前，确认当前分支名是工具输出的 `review/...` 且推送目标为私有部署仓。PR 审查时以私有 PR 编号和已核验的候选目录调用下列函数。目标或来源变化、缺少合并引用、目录哈希不同或 CI 未通过时暂停，重新准备并审核。
+
+```bash
+verify_pr() {
+  refresh_refs
+  git -C "$DEPLOY" fetch --no-recurse-submodules --no-tags origin "refs/pull/${1:?}/merge"
+  test "$(git -C "$DEPLOY" rev-parse 'FETCH_HEAD^{tree}')" = "$(git -C "${2:?}" rev-parse 'HEAD^{tree}')"
+  if test "$2" = "$WEB"; then
+    python3 "$TOOL" main --repo "$DEPLOY" --verify FETCH_HEAD
+  else
+    prepare_api --verify FETCH_HEAD
+  fi
+}
+# 前端审批前运行 verify_pr "$WEB_PR" "$WEB"
+# 后端审批前运行 verify_pr "$API_PR" "$API"
+```
 
 ## 3. 查明线上真实状态
 
@@ -62,11 +141,11 @@ python -B manage.py shell -c 'from django.db import connection; print(connection
 
 ## 5. 合并与 Railway 发布窗口
 
-**先处理客户端兼容。** 在真实前后端域名核验旧会话、登录、登出、注册、验证码、两种重置链接、标签页切换与连续写入。优先发布兼容 CSRF 的网页和原生客户端，再切换 API。确认旧客户端支持窗口。若前后端共用自动部署触发器，先拆分发布顺序或完成兼容过渡。暂时保留原 Cookie 作用域。
+**先处理客户端兼容。** 在真实前后端域名核验旧会话、登录、登出、注册、验证码、两种重置链接、标签页切换与连续写入。优先发布兼容 CSRF 的网页和原生客户端，再切换 API。确认旧客户端支持窗口。记录 Vercel 的生产部署和上一可用版本，保留独立回退能力。暂时保留原 Cookie 作用域。
 
 **再确认服务。** 验证 HTTPS、代理对转发头的处理、精确域名和来源、共享缓存、Worker 注册、通知流、媒体域名和访问控制。确认 `DEBUG=false`、`SEED_DEMO_DATA=false`、密钥稳定，前端 API 地址与编辑器许可正确。用获准的测试账户核对邮件、上传、翻译与通知。检查实际镜像的 `python manage.py check --deploy` 和静态资源收集结果。
 
-**结构只执行一次。** 合并前用最终候选代码对真实目标重新执行 `migrate --plan`，从审批单逐项核对 `catalog_preflight --allow-pending`。同时保存最新可恢复备份。仅在计划与演练一致后合并私有 PR。若 Web 已配置迁移，由这一个任务执行，Worker 不再重复执行。以下第一段仅用于没有自动迁移的环境。
+**结构只执行一次。** 合并前用最终候选代码对真实目标重新执行 `migrate --plan`，从审批单逐项核对 `catalog_preflight --allow-pending`。同时保存最新可恢复备份。仅在计划与演练一致后合并指向 `prod` 的私有 PR。若 Web 已配置迁移，由这一个任务执行，Worker 不再重复执行。以下第一段仅用于没有自动迁移的环境。
 
 ```bash
 python -B manage.py migrate --noinput --database default
