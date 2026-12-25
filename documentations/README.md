@@ -13,6 +13,16 @@ The documentation below also includes a lot of background knowledge on networkin
 - [模拟迁移手册与测试结果](./simulated-migration.md) — Public checkout checks and the private, offline teacher rehearsal.
 - [生产合入计划](./production-plan.md) — Review gates, release order, verification and recovery.
 
+**Release order.** When data changes, push the private data commit first and verify it on the remote. Pin that commit in the public project's `project-consensus-backend/database` submodule. Review the pointer, code, deployment tools and documentation through a public PR. Keep private JSON out of the public repository.
+
+After the PR merges, fetch the approved public `main` in the private deployment checkout. Follow [the deployment guide](./production-plan.md#2-从公开仓到部署仓) to keep the original production seeds and copy the pinned `database/releases/` files. Before pushing private `main`, confirm that the prepared code matches upstream outside the deployment data and submodule configuration.
+
+```bash
+git diff --exit-code upstream/main HEAD -- . ':(exclude).gitmodules' ':(exclude)project-consensus-backend/database'
+```
+
+Verify the frontend deployment before opening a separate private `main` → `prod` PR. Apply teacher updates only after the backend migration and a target-specific preview.
+
 #### Background Knowledge
 - [CSRF](./CSRF.md) — What CSRF is, how CSRF tokens work, and how this project applies Django's CSRF middleware with frontend token echoing.
 - [Serializers, Views and Services](./SERIALIZERS-VIEWS-SERVICES.md) — Overview of serializer patterns, view conventions, and service layer architecture used across apps.
