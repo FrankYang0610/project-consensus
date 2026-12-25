@@ -2,8 +2,6 @@
 from copy import deepcopy
 from dataclasses import replace
 import hashlib
-from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 from django.db import connection
@@ -13,7 +11,6 @@ from core.catalog_sync import database_identity
 from core.models import CatalogDatabaseIdentity, CatalogSyncChange, CatalogSyncRun
 from courses.models import Course
 from teachers.models import Teacher, TeacherAppointmentEvidence, TeacherSourceBinding
-from teachers.services import teacher_identity_supplement as supplement
 from teachers.services.teacher_review import compile_teacher_review
 from teachers.services.teacher_source import TeacherSyncError
 from teachers.services.teacher_sync import _identity_decision, build_teacher_plan, synchronize_teachers
@@ -231,16 +228,3 @@ class ReviewedContextVariantTests(SourceMixin, TransactionTestCase):
         self.assertEqual(decision["raw_digest"], source.records[0].raw_digest)
         self.assertNotIn("raw_digests", decision)
         self.assertEqual(build_teacher_plan(compiled)["payload"]["counts"]["matched_teachers"], 1)
-
-    def test_five_person_supplement_does_not_collapse_new_multi_raw_format(self):
-        source, review = self.reviewed(holds=False)
-        identities, fields = compile_teacher_review(source, review)
-        package = SimpleNamespace(path=Path(self.directory.name) / "synthetic-package.json", sha256="same-hash",
-            raw={"review": {}, "expected_contexts": 1, "expected_teachers": 1})
-        with mock.patch.object(supplement, "load_identity_supplement_package", return_value=package), \
-                mock.patch.object(supplement, "validate_teacher_baseline", return_value={"original_source": source}), \
-                mock.patch.object(supplement, "_reference", return_value=(b"", review)), \
-                mock.patch.object(supplement, "_review_body_evidence"), \
-                mock.patch.object(supplement, "compile_teacher_review", return_value=(identities, fields)):
-            with self.assertRaisesRegex(TeacherSyncError, "single.raw|single raw|multi.raw|context variant"):
-                supplement.build_identity_supplement_plan(package, "unused-baseline", "unused-manifest")

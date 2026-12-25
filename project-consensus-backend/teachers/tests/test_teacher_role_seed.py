@@ -12,7 +12,7 @@ from django.test import SimpleTestCase, TestCase, TransactionTestCase
 
 from core.models import CatalogDatabaseIdentity, CatalogSyncChange, CatalogSyncRun
 from teachers.models import Teacher, TeacherSourceBinding, TeacherAppointmentEvidence
-from teachers.services import teacher_legacy_seed as legacy, teacher_source, teacher_sync, teacher_sync_contracts
+from teachers.services import teacher_legacy_seed as legacy, teacher_source, teacher_sync
 from teachers.services.teacher_review import compile_teacher_review, prepare_reviewed_teacher_source
 from teachers.services.teacher_source import PROFILE_FIELDS, TeacherSyncError, digest, load_teacher_source
 from teachers.tests.test_teacher_sync import SourceMixin
@@ -218,12 +218,6 @@ class RoleSeedPureTests(RoleFixtureMixin, SourceMixin, SimpleTestCase):
                          lambda p: p["source_contexts"][1]["affiliation"].update(field={})):
             changed = deepcopy(review); mutation(changed["decisions"][0]["target_legacy_seed"]["proof"])
             with self.subTest(mutation=mutation), self.assertRaises(TeacherSyncError): self.resolve_role(source, changed, records)
-
-    def test_R6_historical_registration_is_teacher_only(self):
-        c = teacher_sync_contracts
-        self.assertIn(("teachers", 1, c.TEACHER_RELEASE_BILINGUAL_R6), c.HISTORICAL_CONTRACTS)
-        for kind in ("teacher_departments", "teacher_identity_supplement"):
-            self.assertNotIn((kind, 1, c.TEACHER_RELEASE_BILINGUAL_R6), c.HISTORICAL_CONTRACTS)
 
 
 class RoleSeedReviewTests(RoleFixtureMixin, SourceMixin, TestCase):

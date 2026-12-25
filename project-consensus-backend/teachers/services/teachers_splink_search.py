@@ -191,12 +191,6 @@ def _ranked_ids(query: str, *, ordering=None) -> list:
     return ranked
 
 
-def _raw_splink_query(query: str, top_k: int, *, ordering=None) -> list[tuple[Teacher, float]]:
-    """Compatibility for offline callers requiring both teachers and ranks."""
-    ranked = _ranked_ids(query, ordering=ordering)
-    return _page(ranked, 0, top_k, ordering)
-
-
 def _page(ranked, start, end, ordering):
     if start >= len(ranked) or end <= start:
         return []

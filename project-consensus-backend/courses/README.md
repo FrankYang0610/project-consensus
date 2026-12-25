@@ -269,7 +269,7 @@ About `level`:
 
 Course catalog updates are imported manually with `sync_courses`. The command reads the cumulative catalog from `database/courses/courses.json` by default, but processes only the requested term. It validates the source checksum and term record count before resolving teachers or planning course changes.
 
-Always deploy the updated database submodule and importer before running a production synchronization. Do not add this command to migrations, build commands, or Railway pre-deploy commands.
+Course releases require separate approval. The [teacher deployment](../../documentations/production-plan.md#2-从公开仓到部署仓) preserves the existing course files. A public submodule update does not deliver a course file to Railway. For a future course release, deploy the reviewed importer and a verified catalog separately, then pass its local path with `--source` on both runs. Keep this command out of migrations, builds and Railway pre-deploy commands.
 
 ### Dry-run
 
@@ -315,7 +315,7 @@ Apply runs inside one database transaction protected by a PostgreSQL advisory lo
 
 Save the JSON report with the deployment records. After apply, rerun dry-run with the same source metadata and require zero course creates, course updates, teacher creates, collisions, and errors. Then spot-check new and existing course pages, teacher associations, search, reviews, and voting.
 
-For later terms, update the database submodule, calculate the new source checksum and requested-term count, deploy, dry-run, review, snapshot, apply, and verify the zero-change rerun. No new Django migration is required while the source schema, term encoding, teacher extraction, and course identity rules remain unchanged.
+For later terms, pin the source version, verify the deployed file's checksum and requested-term count, run the preview, review, snapshot, apply, and verify the zero-change rerun. No new Django migration is required while the source schema, term encoding, teacher extraction, and course identity rules remain unchanged.
 
 ---
 

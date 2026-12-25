@@ -24,8 +24,7 @@ class PlanInputTests(SimpleTestCase):
         commands = (
             ("sync_teachers", "--source", "unused"),
             ("sync_teacher_departments", "--source", "unused"),
-            ("sync_teacher_identity_supplement", "--package", "unused", "--baseline-run", "unused",
-             "--baseline-manifest", "unused"),
+            ("sync_teacher_release", "--source", "unused", "--expected-sha256", "0" * 64),
         )
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "plan.json"

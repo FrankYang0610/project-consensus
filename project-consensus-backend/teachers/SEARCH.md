@@ -1,9 +1,8 @@
 # Teacher directory search
 
 The existing `GET /api/teachers/search-splink/` URL and paginated response remain
-compatible. The historical Python callable/result names also remain. The
-implementation now uses explicit directory-search rules instead of untrained
-Splink record-linkage probabilities and a silent substring fallback.
+compatible. The public Python entry point is `search_teachers_with_splink` and
+returns `SplinkSearchResult`. It ranks candidates using the rules below.
 
 - Normalize Unicode width, case, punctuation and common name titles.
 - Require every query word to match the same name, department or individual tag.
