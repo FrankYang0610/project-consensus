@@ -8,7 +8,7 @@
 
 ## 一份文件对应一次获批更新
 
-本批文件名为 `releases/polyu-teacher-updates-2026-12-25.json`。日期表示发行日。内容格式由 `schema` 指定，`release` 在同一 `namespace` 内标识批次。修改已发布内容时必须使用新的批次名和文件名。
+从后端根目录读取 `database/releases/polyu-teacher-updates-2026-12-25.json`。公开检出通过固定子模块取得，私有部署仓使用同一路径的普通文件。日期表示发行日。内容格式由 `schema` 指定，`release` 在同一 `namespace` 内标识批次。修改已发布内容时必须使用新的批次名和文件名。
 
 [格式和校验](services/teacher_release.py)区分三类哈希。发行回执中的文件 SHA-256 覆盖完整字节，预览和应用都必须通过 `--expected-sha256` 传入。文件内的 `content_sha256` 覆盖其余规范化内容。`source_inventories` 记录本地输入清单的摘要。后两者不能替代独立获批的文件哈希。
 
