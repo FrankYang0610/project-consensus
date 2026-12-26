@@ -96,6 +96,23 @@ class DeploymentTest(unittest.TestCase):
         self.publish(pin)
         git(self.repo, "switch", "-q", "main")
 
+    def test_pinned_course_release_keeps_original_seed_and_excludes_raw_archive(self):
+        path = "releases/course.json"
+        content = b'{"schema":"course-update-v1","teachers":{},"terms":{"20261":{"subjects":[{}]}}}'
+        put(self.data, "courses/sources/fixture.zip", b"private archive")
+        git(self.data, "add", "courses/sources/fixture.zip")
+        self.change_pin(path, content)
+        head = self.sync()
+        self.assertEqual(deploy.git(self.repo, "show", f"{head}:{DB}/{path}"), content)
+        self.assertEqual(deploy.git(self.repo, "show", f"{head}:{OUTPUT}"), RAW)
+        self.assertEqual(git(self.repo, "show", f"{head}:{DB}/courses/courses.json"), "initial courses")
+        self.assertNotIn("courses/sources", git(self.repo, "ls-tree", "-r", "--name-only", head))
+
+    def test_empty_course_release_is_rejected(self):
+        self.change_pin("releases/bad.json", b'{"schema":"course-update-v1","teachers":{},"terms":{}}')
+        with self.assertRaisesRegex(ValueError, "Unsupported or empty"):
+            deploy.run(self.repo, self.data)
+
     def test_pinned_release_not_tip_or_worktree_and_production_files_unchanged(self):
         put(self.data, FILE, b"unapproved newer data")
         commit(self.data, "-a")

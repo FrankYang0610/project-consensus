@@ -6,6 +6,8 @@ from pathlib import Path
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 
+from core.catalog_sync import write_private
+from courses.services.course_release import unique_object
 from courses.services.course_sync import (
     CourseSyncError,
     load_course_source,
@@ -15,7 +17,7 @@ from courses.services.course_sync import (
 
 
 class Command(BaseCommand):
-    help = "Safely synchronize one academic term from the cumulative course catalog."
+    help = "Preview or apply one term from a reviewed release or raw catalog."
 
     def add_arguments(self, parser: CommandParser) -> None:
         parser.add_argument(
@@ -27,7 +29,7 @@ class Command(BaseCommand):
             "--source",
             type=Path,
             default=settings.BASE_DIR / "database" / "courses" / "courses.json",
-            help="Course JSON path (defaults to database/courses/courses.json).",
+            help="Reviewed release path. Defaults to the legacy raw catalog for comparison.",
         )
         parser.add_argument(
             "--expected-sha256",
@@ -40,6 +42,11 @@ class Command(BaseCommand):
             type=int,
             help="Expected raw record count for the selected term before deduplication.",
         )
+        parser.add_argument("--database", default="default", choices=tuple(settings.DATABASES))
+        parser.add_argument(
+            "--plan-out", type=Path, help="New private plan file for this database."
+        )
+        parser.add_argument("--apply-plan", type=Path, help="Reviewed file from --plan-out.")
         mode = parser.add_mutually_exclusive_group()
         mode.add_argument(
             "--dry-run",
@@ -90,6 +97,16 @@ class Command(BaseCommand):
                 raise CourseSyncError(
                     "Reviewed expected counts are only valid with --apply."
                 )
+            if apply != bool(options["apply_plan"]) or (apply and options["plan_out"]):
+                raise CourseSyncError(
+                    "Use --plan-out for preview and --apply --apply-plan for writes."
+                )
+            reviewed = None
+            if apply:
+                reviewed = json.loads(
+                    options["apply_plan"].read_bytes(),
+                    object_pairs_hook=unique_object,
+                )
             source = load_course_source(
                 source_path=options["source"],
                 term=str(options["term"]),
@@ -99,11 +116,21 @@ class Command(BaseCommand):
             plan = synchronize_courses(
                 source,
                 apply=apply,
+                database=options["database"],
+                reviewed=reviewed,
                 expected_course_created=options["expect_course_created"],
                 expected_course_updated=options["expect_course_updated"],
                 expected_teacher_created=options["expect_teacher_created"],
             )
-        except CourseSyncError as error:
+            if options["plan_out"]:
+                write_private(options["plan_out"], plan.reviewed)
+        except (
+            CourseSyncError,
+            OSError,
+            UnicodeError,
+            json.JSONDecodeError,
+            CommandError,
+        ) as error:
             if options["json_output"]:
                 message = str(error)
                 is_collision = message.startswith("Multiple existing courses match ")

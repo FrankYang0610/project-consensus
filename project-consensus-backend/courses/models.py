@@ -81,8 +81,9 @@ class Course(models.Model):
     teaching_type = models.CharField(max_length=100, blank=True)
     course_category = models.CharField(max_length=100, blank=True)
     offering_department = models.CharField(max_length=200, blank=True)
-    # Unified subject level: values '1'..'6'
+    # PolyU also publishes transfer-credit subjects at level 0.
     class Level(models.TextChoices):
+        L0 = "0", "0"
         L1 = "1", "1"
         L2 = "2", "2"
         L3 = "3", "3"

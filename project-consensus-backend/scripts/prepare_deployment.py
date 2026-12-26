@@ -52,8 +52,16 @@ def pinned_releases(repo, data, pin):
         if raw.startswith(b"version https://git-lfs.github.com/spec/"):
             raise ValueError(f"Release must not be an LFS pointer: {path}")
         document = json.loads(raw)
-        if (not isinstance(document, dict) or document.get("schema") != "teacher-update-v1"
-                or not isinstance(document.get("teachers"), list) or not document["teachers"]):
+        schema = document.get("schema") if isinstance(document, dict) else None
+        if schema == "course-update-v1":
+            valid = (isinstance(document.get("teachers"), dict)
+                     and isinstance(document.get("terms"), dict) and document["terms"]
+                     and all(isinstance(term, dict) and isinstance(term.get("subjects"), list)
+                             and term["subjects"] for term in document["terms"].values()))
+        else:
+            valid = (schema == "teacher-update-v1" and isinstance(document.get("teachers"), list)
+                     and document["teachers"])
+        if not valid:
             raise ValueError(f"Unsupported or empty release: {path}")
         if git(repo, "hash-object", "-w", "--stdin", input=raw).decode().strip() != blob:
             raise ValueError(f"Release bytes changed: {path}")

@@ -12,6 +12,7 @@ from django.db import connection
 from django.test import SimpleTestCase, TestCase, TransactionTestCase
 from django.utils import timezone
 
+from core.models import CatalogDatabaseIdentity, CatalogSyncChange
 from courses.models import Course, CourseReview, CourseVote
 from courses.services.course_sync import (
     COURSE_SYNC_ADVISORY_LOCK_ID,
@@ -44,6 +45,31 @@ class TemporarySourceMixin:
 
 
 class CourseSourceTests(TemporarySourceMixin, SimpleTestCase):
+
+    def test_roster_placeholders_and_mixed_name_formats(self) -> None:
+        row = make_course_record(
+            teacher_sets=[["N/A, CHAN, Ben"], ["Henry HO, LEE, May"], ["Unknown"]],
+        )
+        row["details"]["teaching_staff_all"].append("N/A + Support Instructor")
+        (record,) = self.load_records([row]).records
+        self.assertEqual(
+            {frozenset(names) for names in record.teacher_name_sets},
+            {
+                frozenset(["CHAN Ben", "Support Instructor"]),
+                frozenset(["Henry HO", "LEE May", "Support Instructor"]),
+            },
+        )
+
+    def test_transfer_credit_subject_and_institutional_teaching(self) -> None:
+        row = make_course_record(level="0", staff=["Unknown", "N/A"])
+        row["details"]["component_codes"] = ["NONE"]
+        (record,) = self.load_records([row]).records
+        self.assertEqual(record.teacher_name_sets, ())
+        self.assertEqual((record.metadata.level, record.metadata.teaching_type), ("0", ""))
+        row["details"]["co_offering_department"] = "INDUSTRIAL CENTRE"
+        (record,) = self.load_records([row]).records
+        self.assertEqual(record.teacher_name_sets, (("INDUSTRIAL CENTRE",),))
+
     def test_parses_supported_academic_terms_strictly(self) -> None:
         fall = parse_academic_term("20251")
         spring = parse_academic_term("20252")
@@ -163,6 +189,21 @@ class CourseSourceTests(TemporarySourceMixin, SimpleTestCase):
 
 
 class CourseSynchronizationTests(TemporarySourceMixin, TestCase):
+    def test_transfer_credit_level_remains_editable_after_import(self) -> None:
+        source = self.load_records([make_course_record(level="0", staff=["N/A"])])
+        plan = synchronize_courses(source)
+        synchronize_courses(
+            source,
+            apply=True,
+            reviewed=plan.reviewed,
+            expected_course_created=1,
+            expected_course_updated=0,
+            expected_teacher_created=0,
+        )
+        course = Course.objects.get()
+        self.assertEqual(course.level, "0")
+        course.full_clean()
+
     def test_one_record_can_plan_multiple_teacher_set_identities(self) -> None:
         record = make_course_record(
             subject_code="ZZSYNC9201",
@@ -179,7 +220,7 @@ class CourseSynchronizationTests(TemporarySourceMixin, TestCase):
         self.assertEqual(plan.counts["teacher_created"], 2)
         self.assertEqual(len({operation.identity for operation in plan.operations}), 2)
 
-    def test_same_identity_uses_last_source_metadata(self) -> None:
+    def test_same_identity_requires_consistent_source_metadata(self) -> None:
         code = "ZZSYNC9202"
         source = self.load_records(
             [
@@ -196,12 +237,8 @@ class CourseSynchronizationTests(TemporarySourceMixin, TestCase):
             ]
         )
 
-        plan = build_sync_plan(source)
-
-        self.assertEqual(plan.counts["course_created"], 1)
-        self.assertEqual(
-            plan.operations[0].metadata.title, "Replacement Synthetic Title"
-        )
+        with self.assertRaisesRegex(CourseSyncError, "Conflicting metadata"):
+            build_sync_plan(source)
 
     def test_planned_fuzzy_candidate_is_not_discarded_by_full_database_slice(
         self,
@@ -265,6 +302,7 @@ class CourseSynchronizationTests(TemporarySourceMixin, TestCase):
         applied = synchronize_courses(
             source,
             apply=True,
+            reviewed=dry_run.reviewed,
             expected_course_created=2,
             expected_course_updated=0,
             expected_teacher_created=1,
@@ -293,6 +331,7 @@ class CourseSynchronizationTests(TemporarySourceMixin, TestCase):
         reapplied = synchronize_courses(
             source,
             apply=True,
+            reviewed=rerun.reviewed,
             expected_course_created=0,
             expected_course_updated=0,
             expected_teacher_created=0,
@@ -318,6 +357,7 @@ class CourseSynchronizationTests(TemporarySourceMixin, TestCase):
             synchronize_courses(
                 source,
                 apply=True,
+                reviewed=synchronize_courses(source).reviewed,
                 expected_course_created=0,
                 expected_course_updated=0,
                 expected_teacher_created=1,
@@ -400,6 +440,7 @@ class CourseSynchronizationTests(TemporarySourceMixin, TestCase):
         synchronize_courses(
             source,
             apply=True,
+            reviewed=synchronize_courses(source).reviewed,
             expected_course_created=0,
             expected_course_updated=1,
             expected_teacher_created=0,
@@ -414,8 +455,8 @@ class CourseSynchronizationTests(TemporarySourceMixin, TestCase):
         self.assertEqual(course.teaching_type, "LEC+LAB")
         self.assertEqual(course.selection_category, "Elective")
         self.assertEqual(course.course_category, "CAR-A")
-        self.assertEqual(course.term_year, 2026)
-        self.assertEqual(course.term_semester, "summer")
+        self.assertEqual(course.term_year, 2025)
+        self.assertEqual(course.term_semester, "fall")
         self.assertEqual(
             course.terms,
             [
@@ -468,7 +509,7 @@ class CourseSynchronizationTests(TemporarySourceMixin, TestCase):
             [
                 make_course_record(
                     subject_code=code,
-                    title=course.title,
+                    title="Outdated title",
                     department="",
                     staff=(teacher.name,),
                 )
@@ -478,12 +519,14 @@ class CourseSynchronizationTests(TemporarySourceMixin, TestCase):
         synchronize_courses(
             source,
             apply=True,
+            reviewed=synchronize_courses(source).reviewed,
             expected_course_created=0,
             expected_course_updated=1,
             expected_teacher_created=0,
         )
 
         course.refresh_from_db()
+        self.assertEqual(course.title, "Synthetic Future Term Course")
         self.assertEqual((course.term_year, course.term_semester), (2027, "fall"))
         self.assertIn({"year": 2026, "semester": "summer"}, course.terms)
 
@@ -552,6 +595,11 @@ class CourseSynchronizationTests(TemporarySourceMixin, TestCase):
 
 
 class CourseSynchronizationTransactionTests(TemporarySourceMixin, TransactionTestCase):
+
+    def setUp(self):
+        super().setUp()
+        CatalogDatabaseIdentity.objects.get_or_create(singleton=1)
+
     def test_exception_after_teacher_creation_rolls_back_all_writes(self) -> None:
         code = "ZZSYNC9301"
         teacher_name = "Sync Rollback Instructor 4df4"
@@ -559,15 +607,15 @@ class CourseSynchronizationTransactionTests(TemporarySourceMixin, TransactionTes
             [make_course_record(subject_code=code, staff=(teacher_name,))]
         )
 
-        with mock.patch.object(
-            Course.objects,
-            "create",
+        with mock.patch(
+            "courses.services.course_sync.finalize_run",
             side_effect=RuntimeError("synthetic apply failure"),
         ):
             with self.assertRaisesRegex(RuntimeError, "synthetic apply failure"):
                 synchronize_courses(
                     source,
                     apply=True,
+                    reviewed=synchronize_courses(source).reviewed,
                     expected_course_created=1,
                     expected_course_updated=0,
                     expected_teacher_created=1,
@@ -575,6 +623,8 @@ class CourseSynchronizationTransactionTests(TemporarySourceMixin, TransactionTes
 
         self.assertFalse(Teacher.objects.filter(name=teacher_name).exists())
         self.assertFalse(Course.objects.filter(subject_code=code).exists())
+
+        self.assertFalse(CatalogSyncChange.objects.exists())
 
     def test_advisory_lock_contention_aborts_without_writes(self) -> None:
         code = "ZZSYNC9311"
@@ -598,6 +648,7 @@ class CourseSynchronizationTransactionTests(TemporarySourceMixin, TransactionTes
                 synchronize_courses(
                     source,
                     apply=True,
+                    reviewed=synchronize_courses(source).reviewed,
                     expected_course_created=1,
                     expected_course_updated=0,
                     expected_teacher_created=1,

@@ -4,6 +4,8 @@
 
 已有单文件的维护者只需恢复模拟旧库、向前迁移、在该库生成计划和核对结果。完整十阶段仅用于本地审核、重建发行文件和等价性测试。正式升级条件见[生产合入计划](production-plan.md)。
 
+如已完成教师同步，需要演练后续课程批次，请使用[课程增量同步手册](../project-consensus-backend/courses/README.md#incremental-course-synchronization)。
+
 ## 1. 公开检出的检查方法
 
 使用没有本地 `.env`、没有拉取子模块的临时检出。以下是 Bash 示例。先确认 Docker 指向本机，端口空闲，使用全新的 Compose 项目。项目的 [CI](../.github/workflows/ci.yml) 给出了镜像、版本和各项检查。示例的数据库口令只对应项目提供的本地 Compose 服务。
@@ -124,13 +126,14 @@ python manage.py showmigrations teachers courses core --database default
 python manage.py migrate --plan --database default
 ```
 
-该基线含 47 条迁移记录。要求 `teachers.0002_import_teachers_from_database` 和 `courses.0002_import_courses_from_database` 已应用。以下白名单仅适用于计划与此基线完全一致的情况。发现额外迁移、缺失历史、重复身份或数据库指向不符时停止。
+该基线含 47 条迁移记录。要求 `teachers.0002_import_teachers_from_database` 和 `courses.0002_import_courses_from_database` 已应用。以下白名单适用于该基线升级到当前代码。新增的 `courses.0003_allow_level_zero` 只登记等级选项，原教师验收记录中的迁移总数比当前少一条。发现额外迁移、缺失历史、重复身份或数据库指向不符时停止。
 
 ```bash
 python manage.py catalog_preflight --database default --json \
   --allow-pending core.0002_catalog_sync \
   --allow-pending core.0003_catalog_database_identity \
-  --allow-pending teachers.0003_incremental_teacher_sources
+  --allow-pending teachers.0003_incremental_teacher_sources \
+  --allow-pending courses.0003_allow_level_zero
 python manage.py migrate --noinput --database default
 python manage.py migrate --check --database default
 python manage.py catalog_preflight --database default --json

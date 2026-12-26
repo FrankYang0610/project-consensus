@@ -96,11 +96,23 @@ class SyncCoursesCommandTests(TestCase):
             [make_course_record(subject_code=code, staff=(teacher_name,))]
         )
         stdout = StringIO()
+        plan = path.with_suffix(".plan")
+        call_command(
+            "sync_courses",
+            *self.base_arguments(path, checksum),
+            "--dry-run",
+            "--plan-out",
+            str(plan),
+            stdout=StringIO(),
+        )
+        self.assertEqual(plan.stat().st_mode & 0o777, 0o600)
 
         call_command(
             "sync_courses",
             *self.base_arguments(path, checksum),
             "--apply",
+            "--apply-plan",
+            str(plan),
             "--expect-course-created",
             "1",
             "--expect-course-updated",

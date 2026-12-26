@@ -3,13 +3,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 from pathlib import Path
 
 from django.core.exceptions import ValidationError
 
-from core.catalog_sync import content_hash
+from core.catalog_sync import content_hash, write_private
 from teachers.models import Teacher
 from teachers.services.teacher_source import PROFILE_FIELDS, TeacherSyncError, name_tokens
 from teachers.services.teacher_sync import _teacher_identifiers
@@ -139,14 +138,6 @@ def read_release(path, expected_sha256=None):
     except (KeyError, TypeError, AttributeError) as exc:
         raise TeacherSyncError(f"Malformed teacher release: {exc}") from exc
     return data, sha
-
-
-def write_private(path, data):
-    encoded = (json.dumps(data, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\n").encode()
-    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    with os.fdopen(fd, "wb") as out:
-        out.write(encoded)
-    return hashlib.sha256(encoded).hexdigest()
 
 
 def write_release(data, output):

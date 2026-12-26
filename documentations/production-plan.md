@@ -1,5 +1,7 @@
 # 教师更新的生产合入计划
 
+已完成教师更新后，单独更新课程请按[课程增量同步手册](../project-consensus-backend/courses/README.md#incremental-course-synchronization)操作。课程更新包沿用相同的子模块与部署目录，不需要再次执行教师导入。
+
 ## 1. 固定来源
 
 公开仓的 `project-consensus-backend/database` 是子模块。审核通过的公开提交决定数据仓提交。部署仓的同一路径为普通目录，两个分支均保留生产初始化文件，只从被锁定的数据提交提取 `releases/*.json`。原始名单、`teacher_refresh/`、私有证据和数据库快照留在数据维护环境。
@@ -50,13 +52,14 @@ python -B manage.py showmigrations teachers courses core --database default
 python -B manage.py migrate --plan --database default
 ```
 
-两个历史 `0002` 应已应用。若有未记录的旧导入、意外空库、重复课程身份或未知变更，暂停排查。不要回退、重导、使用 `--fake` 或临时生成迁移。使用候选代码对同一目标预检。首次升级计划应为以下三项，若已应用部分迁移，先核对历史，只允许剩余的获批迁移。
+两个历史 `0002` 应已应用。若有未记录的旧导入、意外空库、重复课程身份或未知变更，暂停排查。不要回退、重导、使用 `--fake` 或临时生成迁移。使用候选代码对同一目标预检。从教师更新前的旧库首次升级到当前代码，预期如下四项。已完成教师更新的库只应剩下 `courses.0003_allow_level_zero` 或没有待执行迁移。只批准实际未执行且已经核对的项目。
 
 ```bash
 python -B manage.py catalog_preflight --json \
   --allow-pending core.0002_catalog_sync \
   --allow-pending core.0003_catalog_database_identity \
-  --allow-pending teachers.0003_incremental_teacher_sources
+  --allow-pending teachers.0003_incremental_teacher_sources \
+  --allow-pending courses.0003_allow_level_zero
 ```
 
 ## 4. 备份与执行窗口
