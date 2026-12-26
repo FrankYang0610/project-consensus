@@ -267,55 +267,167 @@ About `level`:
 
 ## Incremental Course Synchronization
 
-Course catalog updates are imported manually with `sync_courses`. The command reads the cumulative catalog from `database/courses/courses.json` by default, but processes only the requested term. It validates the source checksum and term record count before resolving teachers or planning course changes.
+After the [teacher update](../../documentations/production-plan.md), review and apply
+`repair_course_history` for v2, then run `sync_courses` manually for each term.
+Keep the original initialization files and applied migrations. The public database
+gitlink pins the reviewed release. The deployment helper copies ordinary JSON
+from `database/releases/` and leaves the crawler archive in the private data repository.
+Never run imports at build time, worker startup or as a migration.
 
-Course releases require separate approval. The [teacher deployment](../../documentations/production-plan.md#2-从公开仓到部署仓) preserves the existing course files. A public submodule update does not deliver a course file to Railway. For a future course release, deploy the reviewed importer and a verified catalog separately, then pass its local path with `--source` on both runs. Keep this command out of migrations, builds and Railway pre-deploy commands.
+### Release contract
 
-### Dry-run
+- The v1 and v2 course releases carry source digests, reviewed instructor identities and
+  one section per term. Each subject has metadata, the number of raw variants and
+  separate teacher sets. An empty set is valid for a class with no named instructor.
+  A deferred entry with zero variants covers only some teacher sets of a subject.
+  In v2, `history_variants` assigns source variants to the history step. A zero
+  means another teacher set for that code already counts the variants. Check the
+  history ledger for actual outcomes, including records skipped due to user activity.
+- Resolve every existing instructor against the target directory before the first
+  write. Only explicit directory or roster additions for the current operation can be
+  created. Roster-only records use the offering unit and leave contact details blank.
+  A creation receipt allows later terms to reuse the teacher. Investigate any change
+  to names, identifiers, duplicate owners or course anchors before retrying.
+- Course identity is the normalized subject code and the **entire unordered set of
+  teacher UUIDs**. Separate lecturers, joint teaching and no instructor are distinct.
+  During term sync, existing courses keep their UUID, original scalar term and teacher links. Append
+  each new term once. Older terms and empty catalog fields cannot replace newer
+  details. Reviews, ratings, curriculum and historical courses remain intact.
+- The original raw-list reader remains available for comparison. Its fuzzy or
+  ambiguous staff matches block application. Use the reviewed release for this batch.
 
-Dry-run is the default mode and performs no database writes. Supply the full-file SHA-256 and the number of source records for the requested term:
+### Upgrade the application
+
+For an existing database with the two legacy imports and the teacher update already
+applied, the only new migration is `courses.0003_allow_level_zero`. It registers the
+official level `0` for transfer credits in Django forms. The PostgreSQL migration
+has no table or data changes. Level filters still group these subjects under Other.
+Inspect the plan and stop on unrelated pending migrations. If this migration is
+already applied, check the release version before starting term imports.
 
 ```bash
-python manage.py sync_courses \
-  --term 20253 \
-  --expected-sha256 0eb741b3d4508a603d1faf23b31ab15b172d2fb69fd930ce956fcddd4932f387 \
-  --expected-records 1032 \
-  --dry-run \
-  --json
+python manage.py migrate --plan --database default
+python manage.py catalog_preflight --allow-pending courses.0003_allow_level_zero --json
+python manage.py migrate --noinput --database default
 ```
 
-Review the report before applying it, especially:
+### Capture a local baseline before any course changes
 
-- fuzzy and ambiguous teacher matches;
-- teachers proposed for creation;
-- course create, update, and unchanged counts;
-- field-level changes;
-- duplicate course collisions and validation errors;
-- confirmation that protected course fields have no planned changes.
-
-The 20253 source maps to `2026/summer`. It contains 1,032 selected records, 1,006 canonical unique records, and 26 exact duplicates. Future imports must use their own term, checksum, and expected record count.
-
-### Apply
-
-Create or confirm a fresh database snapshot immediately before applying. Pass the exact counts from the reviewed dry-run; the command aborts if the database-dependent plan has changed:
+For a rehearsal, start the API on the isolated copy and keep the snapshot private.
+It includes user content. Retain `verify_work` through the last term.
 
 ```bash
-python manage.py sync_courses \
-  --term 20253 \
-  --expected-sha256 0eb741b3d4508a603d1faf23b31ab15b172d2fb69fd930ce956fcddd4932f387 \
-  --expected-records 1032 \
-  --expect-course-created <dry-run-count> \
-  --expect-course-updated <dry-run-count> \
-  --expect-teacher-created <dry-run-count> \
-  --apply \
-  --json
+umask 077
+verify_work=$(mktemp -d)
+verify=(--stage courses --database default --api-base http://127.0.0.1:8000/api --json)
+python manage.py catalog_verify "${verify[@]}" --snapshot-out "$verify_work/before.json"
 ```
 
-Apply runs inside one database transaction protected by a PostgreSQL advisory lock. Existing reviews, votes, aggregate counters, summaries, curriculum, URLs, and rating attributes are not catalog-owned and are never updated by the importer. Missing source records do not delete production courses.
+### Review historical corrections once for a v2 release
 
-Save the JSON report with the deployment records. After apply, rerun dry-run with the same source metadata and require zero course creates, course updates, teacher creates, collisions, and errors. Then spot-check new and existing course pages, teacher associations, search, reviews, and voting.
+Use a verified backup, the independently approved file digest and a stable
+`CATALOG_TARGET_REALM` unique to this database. Run in Bash from the backend.
+The v1 format has no historical repair step.
 
-For later terms, pin the source version, verify the deployed file's checksum and requested-term count, run the preview, review, snapshot, apply, and verify the zero-change rerun. No new Django migration is required while the source schema, term encoding, teacher extraction, and course identity rules remain unchanged.
+```bash
+umask 077
+python manage.py migrate --check --database default
+python manage.py catalog_preflight --database default --json
+source_file=database/releases/polyu-course-updates-2026-fall.json
+history_work=$(mktemp -d)
+history_args=(--database default --source "$source_file" --expected-sha256 "${COURSE_SHA256:?}" --json)
+python manage.py repair_course_history "${history_args[@]}" --dry-run \
+  --plan-out "$history_work/plan.json" > "$history_work/preview.json"
+```
+
+Review the concrete before and after teacher sets, new teachers, catalog changes,
+already correct records and each skip. A correction identifies one course by code,
+its complete original instructor identities, title, original term and all term tags.
+Each term has a zero-based index into the frozen merged seed and the original
+staff labels. Blank registers may only unlink the sole `Unknown` placeholder.
+An unresolved directory identity stops the release. A missing or ambiguous
+course, changed history, occupied destination or evidence of reviews, votes,
+aggregate ratings or summaries leaves that course untouched by this step.
+Investigate unexpected differences before approving the batch.
+
+Reviews belong to a course UUID. [Teacher averages](services/course_aggregates.py)
+use its **current** instructors, and a review can omit the term. Reassigning a
+reviewed course could credit past ratings to a different teacher. Keep skipped
+courses intact. A confirmed new instructor set can get its own course and reviews.
+
+```bash
+python manage.py repair_course_history "${history_args[@]}" --apply \
+  --apply-plan "$history_work/plan.json" > "$history_work/result.json"
+python manage.py repair_course_history "${history_args[@]}" --dry-run
+```
+
+Only reviewed instructor links and explicit department, offering department,
+teaching type and category changes may be corrected. No course, teacher or
+user content is removed. New teachers are created only for eligible changes.
+The transaction rechecks the plan under PostgreSQL locks. If writers are active,
+retry with a fresh preview during a quieter interval. A committed history run
+is a receipt for this exact file, including skips. Replaying it does not undo
+subsequent edits. A failed cache callback blocks term sync until resolved.
+Correct links later with a separately reviewed forward change. Never replay
+the original seed or change migration records to resolve a mismatch.
+
+### Run one term at a time
+
+The Fall 2026 package includes older gaps. Process these six sections in order.
+Counts refer to source variants before grouping, including unchanged and deferred rows.
+
+| Term | Calendar semester | Expected records |
+| --- | --- | ---: |
+| 20242 | Spring 2025 | 6958 |
+| 20243 | Summer 2025 | 996 |
+| 20251 | Fall 2025 | 7277 |
+| 20252 | Spring 2026 | 6677 |
+| 20253 | Summer 2026 | 1042 |
+| 20261 | Fall 2026 | 7703 |
+
+Use the same file, SHA-256 and target realm. Create a fresh private directory
+for every term preview. For v2, the completed history run must precede this step.
+
+```bash
+umask 077
+python manage.py migrate --check --database default
+python manage.py catalog_preflight --database default --json
+source_file=database/releases/polyu-course-updates-2026-fall.json
+work=$(mktemp -d)
+args=(--database default --term 20242 --source "$source_file"
+      --expected-sha256 "${COURSE_SHA256:?}" --expected-records 6958 --json)
+python manage.py sync_courses "${args[@]}" --dry-run --plan-out "$work/plan.json" > "$work/preview.json"
+```
+
+Review the teacher decisions, proposed creations, changes, deferred groups and counts
+in the preview. Set the three variables below to the approved counts for **this**
+database and term. Stop on unexpected changes. Keep the plans and reports private.
+
+```bash
+python manage.py sync_courses "${args[@]}" --apply --apply-plan "$work/plan.json" \
+  --expect-course-created "${COURSES_CREATED:?}" --expect-course-updated "${COURSES_UPDATED:?}" \
+  --expect-teacher-created "${TEACHERS_CREATED:?}" > "$work/result.json"
+python manage.py sync_courses "${args[@]}" --dry-run > "$work/recheck.json"
+```
+
+Require zero creates and updates on recheck. Compare term tags, teacher sets,
+reverse links and search results with the approved plan. Save the run ID before
+previewing the next term. Each term commits separately under PostgreSQL locks.
+A stale plan requires another review. If cache invalidation fails after commit,
+check the ledger and retry postprocessing before continuing. Never drop a teacher
+or reset the whole database to undo a catalog change.
+
+### Check the local rehearsal against the saved baseline
+
+After the six terms, pass the actual applied run IDs in order. Include the
+history run for v2. Omit no-op previews. A changed instructor set on an old
+course must match the original snapshot, reviewed history plan and ledger.
+
+```bash
+python manage.py catalog_verify "${verify[@]}" --baseline "$verify_work/before.json" \
+  --run "$history_run" --run "$spring25" --run "$summer25" --run "$fall25" \
+  --run "$spring26" --run "$summer26" --run "$fall26"
+```
 
 ---
 

@@ -35,6 +35,14 @@ def content_hash(value):
     return hashlib.sha256(canonical_json(value).encode()).hexdigest()
 
 
+def write_private(path, data):
+    encoded = (json.dumps(data, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\n").encode()
+    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    with os.fdopen(fd, "wb") as out:
+        out.write(encoded)
+    return hashlib.sha256(encoded).hexdigest()
+
+
 def code_version():
     root = Path(__file__).resolve().parents[1]
     digest = hashlib.sha256()

@@ -3,19 +3,42 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections import OrderedDict
-from dataclasses import dataclass, field
+from collections import OrderedDict, defaultdict
+from dataclasses import dataclass, field, fields
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any, Iterable
 
-from django.db import connection, transaction
+from django.core.cache import cache
+from django.db import connections
 from django.db.models import Q
 from django.db.models.functions import Trim, Upper
 from django.utils import timezone
 
+from core.catalog_sync import (
+    assert_reviewed_plan,
+    begin_run,
+    catalog_transaction,
+    commit_cache,
+    content_hash,
+    ensure_catalog_ready,
+    finalize_run,
+    report_postprocess_failure,
+    seal_plan,
+)
+from core.models import CatalogSyncChange
 from courses.models import Course
+from courses.services.course_release import (
+    PROFILE,
+    CourseSyncError,
+    history_receipt,
+    read_term,
+    resolve_teachers,
+    unique_object,
+)
+from courses.services.course_stats import COURSE_STATS_CACHE_KEY
 from teachers.models import Teacher
+from teachers.services.teachers_stats import invalidate_teacher_directory
 
 
 TEACHER_MATCH_MIN_SCORE = 0.72
@@ -33,8 +56,6 @@ CATALOG_UPDATE_FIELDS = (
     "selection_category",
     "course_category",
     "terms",
-    "term_year",
-    "term_semester",
 )
 
 PROTECTED_FIELDS = (
@@ -69,10 +90,6 @@ _TITLE_PREFIXES = {
     "ir",
     "capt",
 }
-
-
-class CourseSyncError(Exception):
-    """Raised when a course synchronization cannot be completed safely."""
 
 
 @dataclass(frozen=True)
@@ -127,6 +144,11 @@ class SourceBundle:
     duplicate_records: int
     term: AcademicTerm
     records: tuple[PreparedRecord, ...]
+    teachers: dict[str, dict] | None = None
+    unchanged_records: int = 0
+    deferred: tuple[dict, ...] = ()
+    requires_history: bool = False
+    history_variants: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -168,6 +190,7 @@ class PlannedTeacher:
     key: str
     name: str
     department: str
+    profile: dict[str, str] = field(default_factory=dict)
     teacher_id: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
@@ -175,6 +198,7 @@ class PlannedTeacher:
             "key": self.key,
             "name": self.name,
             "department": self.department,
+            "profile": self.profile,
             "teacher_id": self.teacher_id,
         }
 
@@ -208,6 +232,9 @@ class SyncPlan:
     operations: list[CourseOperation]
     teacher_refs: dict[str, TeacherRef] = field(default_factory=dict, repr=False)
     applied: bool = False
+    catalog_state: str = ""
+    reviewed: dict = field(default_factory=dict, repr=False)
+    run_id: str | None = None
 
     @property
     def counts(self) -> dict[str, int]:
@@ -232,6 +259,10 @@ class SyncPlan:
     def as_dict(self) -> dict[str, Any]:
         return {
             "mode": "apply" if self.applied else "dry-run",
+            "run_id": self.run_id,
+            "fingerprint": self.reviewed.get("fingerprint"),
+            "deferred": list(self.source.deferred),
+            "history_variants": self.source.history_variants,
             "source": {
                 "path": str(self.source.path),
                 "sha256": self.source.sha256,
@@ -239,6 +270,7 @@ class SyncPlan:
                 "selected_records": self.source.selected_records,
                 "unique_records": self.source.unique_records,
                 "duplicate_records": self.source.duplicate_records,
+                "unchanged_records": self.source.unchanged_records,
             },
             "term": {
                 "source": self.source.term.source,
@@ -246,12 +278,8 @@ class SyncPlan:
                 "semester": self.source.term.semester,
             },
             "counts": self.counts,
-            "teacher_decisions": [
-                decision.as_dict() for decision in self.teacher_decisions
-            ],
-            "teachers_to_create": [
-                teacher.as_dict() for teacher in self.planned_teachers
-            ],
+            "teacher_decisions": [decision.as_dict() for decision in self.teacher_decisions],
+            "teachers_to_create": [teacher.as_dict() for teacher in self.planned_teachers],
             "courses": [operation.as_dict() for operation in self.operations],
             "protected_field_changes": [],
             "collisions": [],
@@ -351,7 +379,7 @@ def _teacher_similarity(raw_name: str, candidate: TeacherRef, department: str) -
 
 def _is_ignored_staff_text(value: str) -> bool:
     normalized = str(value or "").strip().casefold()
-    if normalized in {"n/a", "na", "not applicable", "tba", "to be announced"}:
+    if normalized in {"n/a", "na", "not applicable", "tba", "tbc", "unknown", "to be announced"}:
         return True
     return "class canceled" in normalized or "class cancelled" in normalized
 
@@ -359,15 +387,21 @@ def _is_ignored_staff_text(value: str) -> bool:
 def _split_staff_names(value: str) -> list[str]:
     connector = re.compile(r"\s*(?:\+|&|/|\band\b|、|＆)\s*", re.IGNORECASE)
     result: list[str] = []
-    for token in (part.strip() for part in connector.split(str(value)) if part.strip()):
+    # Remove placeholders before treating a slash as a separator.
+    value = re.sub(r"\bN\s*/\s*A\b", "", value, flags=re.IGNORECASE)
+    for token in (part.strip() for part in connector.split(value) if part.strip()):
         if _is_ignored_staff_text(token) or token.upper().startswith("GROUP["):
             continue
         if "," not in token:
             result.append(token)
             continue
         parts = [part.strip() for part in token.split(",") if part.strip()]
-        for index in range(0, len(parts), 2):
-            result.append(" ".join(parts[index : index + 2]))
+        parts = [p for p in parts if not _is_ignored_staff_text(p)]
+        while parts:
+            first = parts.pop(0)
+            if parts and (" " not in first or len(parts) % 2 == 1):
+                first += " " + parts.pop(0)
+            result.append(first)
     return result
 
 
@@ -556,7 +590,7 @@ def _compute_teaching_type(record: dict[str, Any]) -> str:
 
     def add(value: object) -> None:
         normalized = re.sub(r"[^A-Z0-9]", "", str(value or "").replace(" ", "").upper())
-        if normalized:
+        if normalized and normalized != "NONE":
             teaching_types.add(normalized)
 
     for component in details.get("component_codes") or []:
@@ -820,19 +854,11 @@ def _prepare_record(record: dict[str, Any], record_index: int) -> PreparedRecord
     )
 
 
-def load_course_source(
-    source_path: Path,
-    term: str,
-    expected_sha256: str,
-    expected_records: int,
-) -> SourceBundle:
+def read_course_file(source_path: Path, expected_sha256: str):
     path = Path(source_path).expanduser().resolve()
-    academic_term = parse_academic_term(term)
     expected_hash = str(expected_sha256 or "").strip().lower()
     if not re.fullmatch(r"[0-9a-f]{64}", expected_hash):
         raise CourseSyncError("Expected SHA-256 must be 64 hexadecimal characters.")
-    if expected_records < 0:
-        raise CourseSyncError("Expected record count cannot be negative.")
     if not path.is_file():
         raise CourseSyncError(f"Course source file does not exist: {path}")
 
@@ -851,9 +877,52 @@ def load_course_source(
         )
 
     try:
-        payload = json.loads(source_bytes)
+        payload = json.loads(source_bytes, object_pairs_hook=unique_object)
     except (UnicodeError, json.JSONDecodeError) as error:
         raise CourseSyncError(f"Unable to parse course source JSON: {error}") from error
+    return path, actual_hash, payload
+
+
+def load_course_source(
+    source_path: Path,
+    term: str,
+    expected_sha256: str,
+    expected_records: int,
+) -> SourceBundle:
+    academic_term = parse_academic_term(term)
+    if expected_records < 0:
+        raise CourseSyncError("Expected record count cannot be negative.")
+    path, actual_hash, payload = read_course_file(source_path, expected_sha256)
+    if isinstance(payload, dict):
+        section, teachers = read_term(
+            payload,
+            academic_term.source,
+            expected_records,
+            {f.name for f in fields(CourseMetadata)},
+        )
+        records = tuple(
+            PreparedRecord(
+                index,
+                CourseMetadata(**subject["metadata"]),
+                tuple(tuple(group) for group in subject["teacher_sets"]),
+            )
+            for index, subject in enumerate(section["subjects"])
+        )
+        return SourceBundle(
+            path=path,
+            sha256=actual_hash,
+            source_records=payload["source"]["raw_records"],
+            selected_records=expected_records,
+            unique_records=len(records),
+            duplicate_records=0,
+            term=academic_term,
+            records=records,
+            teachers=teachers,
+            unchanged_records=section["unchanged_records"],
+            deferred=tuple(section["deferred"]),
+            requires_history="history" in payload,
+            history_variants=section.get("history_variants", {}),
+        )
     if not isinstance(payload, list):
         raise CourseSyncError("Course source JSON must be a top-level list.")
     for index, record in enumerate(payload):
@@ -900,7 +969,10 @@ def load_course_source(
 
 
 class TeacherResolver:
-    def __init__(self) -> None:
+    """Legacy candidate search for unreviewed crawler records."""
+
+    def __init__(self, database: str = "default") -> None:
+        self.database = database
         self.decisions: list[TeacherDecision] = []
         self.planned_teachers: OrderedDict[str, PlannedTeacher] = OrderedDict()
         self.refs_by_key: dict[str, TeacherRef] = {}
@@ -944,7 +1016,8 @@ class TeacherResolver:
             email_query &= Q(email__icontains=token)
         return [
             self._from_teacher(teacher)
-            for teacher in Teacher.objects.filter(name_query | email_query)
+            for teacher in Teacher.objects.using(self.database)
+            .filter(name_query | email_query)
             .only("id", "name", "department", "email")
             .order_by("id")[:50]
         ]
@@ -952,9 +1025,8 @@ class TeacherResolver:
     def _database_fallback_candidates(self, token: str) -> list[TeacherRef]:
         return [
             self._from_teacher(teacher)
-            for teacher in Teacher.objects.filter(
-                Q(name__icontains=token) | Q(email__icontains=token)
-            )
+            for teacher in Teacher.objects.using(self.database)
+            .filter(Q(name__icontains=token) | Q(email__icontains=token))
             .only("id", "name", "department", "email")
             .order_by("id")[:50]
         ]
@@ -1032,7 +1104,8 @@ class TeacherResolver:
             return chosen
 
         exact_existing = list(
-            Teacher.objects.filter(name__iexact=name)
+            Teacher.objects.using(self.database)
+            .filter(name__iexact=name)
             .only("id", "name", "department", "email")
             .order_by("id")
         )
@@ -1104,66 +1177,102 @@ class TeacherResolver:
         return chosen
 
 
+class ReleaseResolver:
+    """Map portable keys once; never run the raw name scorer on a release."""
+
+    def __init__(self, source: SourceBundle, database: str) -> None:
+        teachers = source.teachers
+        # Preflight every identity up front, including later terms. Materialize
+        # only teachers who actually teach a selected course this term.
+        targets = resolve_teachers(teachers, database)
+        selected = {
+            key for record in source.records for group in record.teacher_name_sets for key in group
+        }
+        self.refs_by_key = {}
+        self.by_source = {}
+        self.decisions = []
+        self.planned_teachers = {}
+        for key in sorted(selected):
+            teacher = targets[key]
+            row = teachers[key]
+            if teacher:
+                ref = TeacherResolver._from_teacher(teacher)
+            else:
+                ref = TeacherRef(f"new:{key}", row["name"], row["department"], row["email"])
+                profile = {f: row[f] for f in ("email", *PROFILE) if f in row}
+                self.planned_teachers[ref.key] = PlannedTeacher(
+                    ref.key,
+                    ref.name,
+                    ref.department,
+                    profile=profile,
+                )
+            self.by_source[key] = ref
+            self.refs_by_key[ref.key] = ref
+            self.decisions.append(
+                TeacherDecision(
+                    raw_name=" | ".join(row["labels"]),
+                    department=ref.department,
+                    method="exact" if teacher else "create",
+                    score=None,
+                    teacher_key=ref.key,
+                    teacher_id=ref.teacher_id,
+                    teacher_name=ref.name,
+                )
+            )
+
+    def resolve(self, raw_name: str, department: str) -> TeacherRef:
+        return self.by_source[raw_name]
+
+
 def _identity_label(subject_code: str, teacher_keys: tuple[str, ...]) -> str:
     teachers = ",".join(teacher_keys) if teacher_keys else "teacherless"
     return f"{subject_code}|{teachers}"
 
 
-def _course_term_values(
-    course: Course,
-    imported_term: AcademicTerm,
-) -> tuple[list[Any], int, str]:
+def _course_term_values(course: Course, term: AcademicTerm) -> tuple[list, bool]:
+    """Keep the legacy scalar and term order. An older backfill owns no metadata."""
     if not isinstance(course.terms, list):
-        raise CourseSyncError(
-            f"Existing course {course.pk} has invalid non-list terms data."
-        )
-    existing_terms = list(course.terms)
-    new_term = imported_term.as_dict()
-    term_exists = any(
-        isinstance(value, dict)
-        and str(value.get("year")) == str(imported_term.year)
-        and str(value.get("semester") or "").casefold() == imported_term.semester
-        for value in existing_terms
-    )
-    if not term_exists:
-        existing_terms.append(new_term)
-
-    known_terms: list[tuple[int, str]] = [
-        (course.term_year, course.term_semester),
-        (imported_term.year, imported_term.semester),
-    ]
-    for value in existing_terms:
-        if not isinstance(value, dict):
-            continue
-        try:
-            year = int(value.get("year"))
-        except (TypeError, ValueError):
-            continue
-        semester = str(value.get("semester") or "").casefold()
-        if semester in SEMESTER_ORDER:
-            known_terms.append((year, semester))
-    latest_year, latest_semester = max(
-        known_terms,
-        key=lambda value: (value[0], SEMESTER_ORDER.get(value[1], 0)),
-    )
-    return existing_terms, latest_year, latest_semester
+        raise CourseSyncError(f"Invalid terms for {course.pk}.")
+    original = {"year": course.term_year, "semester": course.term_semester}
+    terms = list(course.terms) or [original]
+    seen = set()
+    for item in terms:
+        if (
+            not isinstance(item, dict)
+            or type(item.get("year")) is not int
+            or item.get("semester") not in Course.Semester.values
+        ):
+            raise CourseSyncError(f"Invalid term for {course.pk}.")
+        pair = (item["year"], SEMESTER_ORDER[item["semester"]])
+        if pair in seen:
+            raise CourseSyncError(f"Duplicate term for {course.pk}.")
+        seen.add(pair)
+    current = (term.year, SEMESTER_ORDER[term.semester])
+    if current not in seen:
+        terms.append(term.as_dict())
+    if course.term_semester not in Course.Semester.values:
+        raise CourseSyncError(f"Invalid original semester for {course.pk}.")
+    latest = max(max(seen), (course.term_year, SEMESTER_ORDER[course.term_semester]))
+    return terms, current >= latest
 
 
 def _existing_courses_by_identity(
     subject_codes: set[str],
     *,
     lock_courses: bool,
+    database: str,
 ) -> dict[tuple[str, tuple[str, ...]], list[Course]]:
     if not subject_codes:
         return {}
     queryset = (
-        Course.objects.annotate(_sync_subject_code=Upper(Trim("subject_code")))
+        Course.objects.using(database)
+        .annotate(_sync_subject_code=Upper(Trim("subject_code")))
         .filter(_sync_subject_code__in=subject_codes)
         .order_by("course_id")
         .prefetch_related("teachers")
     )
     if lock_courses:
-        queryset = queryset.select_for_update()
+        queryset = queryset.select_for_update(no_key=True)
     courses_by_identity: dict[tuple[str, tuple[str, ...]], list[Course]] = {}
     for course in queryset:
         teacher_keys = tuple(
@@ -1199,29 +1308,36 @@ def _updated_course_changes(
     metadata: CourseMetadata,
     term: AcademicTerm,
 ) -> dict[str, dict[str, Any]]:
-    terms, latest_year, latest_semester = _course_term_values(course, term)
-    desired: dict[str, Any] = {
-        **metadata.update_values(),
-        "terms": terms,
-        "term_year": latest_year,
-        "term_semester": latest_semester,
-    }
+    terms, current = _course_term_values(course, term)
+    # A catalog row with no scheduled classes does not clear prior details.
+    desired = {k: v for k, v in metadata.update_values().items() if v} if current else {}
+    desired["terms"] = terms
     changes: dict[str, dict[str, Any]] = {}
-    for field_name in CATALOG_UPDATE_FIELDS:
+    for field_name, after in desired.items():
         before = getattr(course, field_name)
-        after = desired[field_name]
         if before != after:
             changes[field_name] = {"before": before, "after": after}
     if changes:
         changes["last_updated"] = {
-            "before": course.last_updated,
+            "before": course.last_updated.isoformat(),
             "after": "set-at-apply",
         }
     return changes
 
 
-def build_sync_plan(source: SourceBundle, *, lock_courses: bool = False) -> SyncPlan:
-    resolver = TeacherResolver()
+def build_sync_plan(
+    source: SourceBundle,
+    *,
+    lock_courses: bool = False,
+    database: str = "default",
+) -> SyncPlan:
+    if source.requires_history:
+        receipt = history_receipt(source.sha256, database)
+        if not receipt or receipt.postprocess_status != "completed":
+            raise CourseSyncError("Complete repair_course_history for this release before syncing terms.")
+    resolver = (
+        TeacherResolver(database) if source.teachers is None else ReleaseResolver(source, database)
+    )
     merged: OrderedDict[
         tuple[str, tuple[str, ...]],
         tuple[CourseMetadata, tuple[TeacherRef, ...]],
@@ -1236,25 +1352,43 @@ def build_sync_plan(source: SourceBundle, *, lock_courses: bool = False) -> Sync
                 refs_by_key[teacher_ref.key] = teacher_ref
             refs = tuple(refs_by_key[key] for key in sorted(refs_by_key))
             teacher_keys = tuple(ref.key for ref in refs)
-            merged[(record.metadata.subject_code, teacher_keys)] = (
-                record.metadata,
-                refs,
-            )
+            identity = record.metadata.subject_code, teacher_keys
+            if identity in merged and merged[identity][0] != record.metadata:
+                raise CourseSyncError(f"Conflicting metadata for {_identity_label(*identity)}.")
+            merged[identity] = (record.metadata, refs)
 
     existing_courses = _existing_courses_by_identity(
         {identity[0] for identity in merged},
         lock_courses=lock_courses,
+        database=database,
+    )
+    for identity, matches in existing_courses.items():
+        if len(matches) > 1:
+            course_ids = ", ".join(str(course.pk) for course in matches)
+            raise CourseSyncError(
+                f"Multiple existing courses match {_identity_label(*identity)}: {course_ids}."
+            )
+    # Include competing teacher sets, even if a proposed insert misses them.
+    # Exclude live review counts, ratings, and activity timestamps.
+    catalog_state = content_hash(
+        sorted(
+            (
+                str(course.pk),
+                code,
+                keys,
+                course.term_year,
+                course.term_semester,
+                [getattr(course, f) for f in CATALOG_UPDATE_FIELDS],
+            )
+            for (code, keys), courses in existing_courses.items()
+            for course in courses
+        )
     )
     operations: list[CourseOperation] = []
     for (subject_code, teacher_keys), (metadata, _refs) in merged.items():
         identity = (subject_code, teacher_keys)
         matches = existing_courses.get(identity, [])
         identity_label = _identity_label(subject_code, teacher_keys)
-        if len(matches) > 1:
-            course_ids = ", ".join(str(course.pk) for course in matches)
-            raise CourseSyncError(
-                f"Multiple existing courses match {identity_label}: {course_ids}."
-            )
         if not matches:
             operations.append(
                 CourseOperation(
@@ -1285,6 +1419,7 @@ def build_sync_plan(source: SourceBundle, *, lock_courses: bool = False) -> Sync
 
     return SyncPlan(
         source=source,
+        catalog_state=catalog_state,
         teacher_decisions=resolver.decisions,
         planned_teachers=list(resolver.planned_teachers.values()),
         operations=operations,
@@ -1292,7 +1427,8 @@ def build_sync_plan(source: SourceBundle, *, lock_courses: bool = False) -> Sync
     )
 
 
-def _acquire_advisory_lock() -> None:
+def _acquire_advisory_lock(database: str) -> None:
+    connection = connections[database]
     if connection.vendor != "postgresql":
         raise CourseSyncError("Course synchronization requires PostgreSQL.")
     with connection.cursor() as cursor:
@@ -1326,101 +1462,158 @@ def _verify_apply_counts(
             )
 
 
-def _apply_plan(plan: SyncPlan) -> None:
-    teachers_by_key: dict[str, Teacher] = {
-        key: ref.teacher
-        for key, ref in plan.teacher_refs.items()
-        if ref.teacher is not None
-    }
-    for planned_teacher in plan.planned_teachers:
-        teacher = Teacher.objects.create(
-            name=planned_teacher.name,
-            department=planned_teacher.department,
+def _seal(plan: SyncPlan, database: str) -> dict:
+    report = plan.as_dict()
+    source = report.pop("source")
+    source.pop("path")
+    source["term"] = plan.source.term.source
+    # A user's review may advance last_updated. The catalog and M2M guard
+    # already covers all fields owned by the import.
+    courses = []
+    for operation in report["courses"]:
+        changes = {k: v for k, v in operation["changes"].items() if k != "last_updated"}
+        courses.append({**operation, "changes": changes})
+    return seal_plan(
+        "courses",
+        database,
+        source,
+        {
+            "catalog_state": plan.catalog_state,
+            "teachers": report["teacher_decisions"],
+            "create_teachers": report["teachers_to_create"],
+            "courses": courses,
+            "counts": report["counts"],
+        },
+    )
+
+
+def _apply_plan(plan: SyncPlan, run, database: str) -> None:
+    teacher_ids = {key: ref.teacher_id for key, ref in plan.teacher_refs.items()}
+    ledger = []
+    new_teachers = []
+    for item in plan.planned_teachers:
+        values = {"name": item.name, "department": item.department, **item.profile}
+        teacher = Teacher(**values)
+        new_teachers.append(teacher)
+        item.teacher_id = teacher_ids[item.key] = str(teacher.pk)
+        evidence = {}
+        if plan.source.teachers is not None:
+            key = item.key.removeprefix("new:")
+            evidence = {"course_teacher": key, "source": plan.source.teachers[key]}
+        ledger.append(
+            CatalogSyncChange(
+                run=run,
+                model_label="teachers.teacher",
+                object_id=item.teacher_id,
+                after=values,
+                evidence=evidence,
+            )
         )
-        planned_teacher.teacher_id = str(teacher.pk)
-        teachers_by_key[planned_teacher.key] = teacher
+    Teacher.objects.using(database).bulk_create(new_teachers, batch_size=250)
     for decision in plan.teacher_decisions:
-        if decision.teacher_id is None and decision.teacher_key in teachers_by_key:
-            decision.teacher_id = str(teachers_by_key[decision.teacher_key].pk)
+        decision.teacher_id = teacher_ids[decision.teacher_key]
 
     now = timezone.now()
-    for operation in plan.operations:
-        if operation.status == "unchanged":
+    term = plan.source.term
+    courses, links = [], []
+    updates = defaultdict(list)
+    through = Course.teachers.through
+    for op in plan.operations:
+        if op.status == "unchanged":
             continue
-        if operation.status == "create":
-            metadata = operation.metadata
-            course = Course.objects.create(
-                subject_code=metadata.subject_code,
-                title=metadata.title,
-                department=metadata.department,
-                offering_department=metadata.offering_department,
-                level=metadata.level,
-                credits=metadata.credits,
-                teaching_type=metadata.teaching_type,
-                selection_category=metadata.selection_category,
-                course_category=metadata.course_category,
-                term_year=plan.source.term.year,
-                term_semester=plan.source.term.semester,
-                terms=[plan.source.term.as_dict()],
+        if op.status == "create":
+            course = Course(
+                subject_code=op.metadata.subject_code,
+                **op.metadata.update_values(),
+                term_year=term.year,
+                term_semester=term.semester,
+                terms=[term.as_dict()],
                 last_updated=now,
             )
-            course.teachers.set(
-                [teachers_by_key[key] for key in operation.teacher_keys]
+            op.course, op.course_id = course, str(course.pk)
+            courses.append(course)
+            ids = [teacher_ids[key] for key in op.teacher_keys]
+            links.extend(through(course_id=course.pk, teacher_id=pk) for pk in ids)
+            op.changes["teachers"]["after"] = ids
+        else:
+            changed = tuple(sorted(set(op.changes) - {"last_updated"}))
+            if not set(changed).issubset(CATALOG_UPDATE_FIELDS):
+                raise CourseSyncError(f"Unexpected update for {op.identity}.")
+            for field_name in changed:
+                setattr(op.course, field_name, op.changes[field_name]["after"])
+            op.course.last_updated = now
+            updates[changed].append(op.course)
+        op.changes["last_updated"]["after"] = now.isoformat()
+        ledger.append(
+            CatalogSyncChange(
+                run=run,
+                model_label="courses.course",
+                object_id=op.course_id,
+                before=(
+                    {} if op.status == "create" else {k: v["before"] for k, v in op.changes.items()}
+                ),
+                after={k: v["after"] for k, v in op.changes.items()},
+                evidence={"term": term.source, "identity": op.identity},
             )
-            operation.course = course
-            operation.course_id = str(course.pk)
-            operation.changes["teachers"]["after"] = [
-                str(teachers_by_key[key].pk) for key in operation.teacher_keys
-            ]
-            operation.changes["last_updated"]["after"] = now
-            continue
+        )
 
-        course = operation.course
-        if course is None:
-            raise CourseSyncError(f"Missing existing course for {operation.identity}.")
-        changed_fields: list[str] = []
-        for field_name, change in operation.changes.items():
-            if field_name == "last_updated":
-                continue
-            if field_name not in CATALOG_UPDATE_FIELDS:
-                raise CourseSyncError(
-                    f"Unexpected update field {field_name} for {operation.identity}."
-                )
-            setattr(course, field_name, change["after"])
-            changed_fields.append(field_name)
-        course.last_updated = now
-        course.save(update_fields=[*changed_fields, "last_updated"])
-        operation.changes["last_updated"]["after"] = now
-    plan.applied = True
+    manager = Course.objects.using(database)
+    manager.bulk_create(courses, batch_size=250)
+    through.objects.using(database).bulk_create(links, batch_size=500)
+    for changed, rows in updates.items():
+        count = manager.bulk_update(rows, [*changed, "last_updated"], batch_size=250)
+        if count != len(rows):
+            raise CourseSyncError("Not all locked courses were updated.")
+    CatalogSyncChange.objects.using(database).bulk_create(ledger, batch_size=250)
+
+
+def invalidate_catalog() -> None:
+    cache.delete(COURSE_STATS_CACHE_KEY)
+    invalidate_teacher_directory()
 
 
 def synchronize_courses(
     source: SourceBundle,
     *,
+    database: str = "default",
     apply: bool = False,
+    reviewed: dict | None = None,
     expected_course_created: int | None = None,
     expected_course_updated: int | None = None,
     expected_teacher_created: int | None = None,
 ) -> SyncPlan:
+    ensure_catalog_ready(database)
     if not apply:
-        return build_sync_plan(source)
-    if None in (
-        expected_course_created,
-        expected_course_updated,
-        expected_teacher_created,
-    ):
+        plan = build_sync_plan(source, database=database)
+        plan.reviewed = _seal(plan, database)
+        return plan
+    if None in (expected_course_created, expected_course_updated, expected_teacher_created):
         raise CourseSyncError("Apply requires all reviewed expected counts.")
+    if reviewed is None:
+        raise CourseSyncError("Apply requires the reviewed plan from this database.")
 
-    with transaction.atomic():
-        _acquire_advisory_lock()
-        plan = build_sync_plan(source, lock_courses=True)
+    with catalog_transaction(database, protect_course_identity=True, protect_teacher_identity=True):
+        _acquire_advisory_lock(database)
+        plan = build_sync_plan(source, lock_courses=True, database=database)
         _verify_apply_counts(
-            plan,
-            expected_course_created=int(expected_course_created),
-            expected_course_updated=int(expected_course_updated),
-            expected_teacher_created=int(expected_teacher_created),
+            plan, expected_course_created, expected_course_updated, expected_teacher_created
         )
-        _apply_plan(plan)
+        plan.reviewed = _seal(plan, database)
+        assert_reviewed_plan(reviewed, plan.reviewed)
+        if plan.counts["teacher_ambiguous"] or plan.counts["teacher_fuzzy"]:
+            raise CourseSyncError(
+                "Resolve uncertain raw names in a reviewed course release before applying."
+            )
+        plan.applied = True
+        if not any((expected_course_created, expected_course_updated, expected_teacher_created)):
+            return plan
+        run = begin_run("courses", plan.reviewed, database)
+        plan.run_id = str(run.pk)
+        _apply_plan(plan, run, database)
+        finalize_run(run, plan.counts, database)
+        commit_cache(run, invalidate_catalog, database)
+    run.refresh_from_db(using=database)
+    report_postprocess_failure(run.pk, run.postprocess_status, run.postprocess_error)
     return plan
 
 
@@ -1436,7 +1629,10 @@ def render_human_report(plan: SyncPlan) -> str:
         f"Term: {term['source']} -> {term['year']}/{term['semester']}",
         f"Source records: {source['source_records']}",
         f"Selected records: {source['selected_records']}",
-        f"Unique selected records: {source['unique_records']}",
+        f"Prepared records: {source['unique_records']}",
+        f"Unchanged source records omitted: {source['unchanged_records']}",
+        f"Subjects routed to historical review: {len(report['history_variants'])}",
+        f"Fully or partly deferred subjects: {len(report['deferred'])}",
         f"Exact duplicates removed: {source['duplicate_records']}",
         f"Teacher exact matches: {counts['teacher_exact']}",
         f"Teacher fuzzy matches: {counts['teacher_fuzzy']}",

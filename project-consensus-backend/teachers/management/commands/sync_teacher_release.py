@@ -4,9 +4,9 @@ from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
 
-from core.catalog_sync import report_postprocess_failure
+from core.catalog_sync import report_postprocess_failure, write_private
 from teachers.management.sync_plans import read_teacher_apply_plan
-from teachers.services.teacher_release import read_release, write_private
+from teachers.services.teacher_release import read_release
 from teachers.services.teacher_release_sync import sync_release
 
 
