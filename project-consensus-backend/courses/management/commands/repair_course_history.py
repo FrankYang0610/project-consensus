@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from uuid import UUID
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
@@ -18,6 +19,10 @@ class Command(BaseCommand):
         parser.add_argument("--database", choices=tuple(settings.DATABASES), default="default")
         parser.add_argument("--plan-out", type=Path)
         parser.add_argument("--apply-plan", type=Path)
+        parser.add_argument(
+            "--approve-active", action="append", type=UUID, default=[], metavar="COURSE_UUID",
+            help="Approve one reviewed historical roster and refresh teacher scores. Repeat per course.",
+        )
         parser.add_argument("--json", action="store_true")
         mode = parser.add_mutually_exclusive_group()
         mode.add_argument("--dry-run", action="store_true")
@@ -35,7 +40,7 @@ class Command(BaseCommand):
                     raise CommandError("Expected a reviewed plan object.")
             report = repair_history(
                 options["source"], options["expected_sha256"],
-                database=options["database"], reviewed=reviewed,
+                database=options["database"], reviewed=reviewed, approve_active=options["approve_active"],
             )
             if "payload" in report:
                 if options["plan_out"]:
@@ -54,5 +59,10 @@ class Command(BaseCommand):
                 f"new teachers {counts['teacher_created']} | already correct {counts['already_correct']} | "
                 f"skipped {counts['skipped']}"
             )
+            if counts.get("active_courses"):
+                self.stdout.write(
+                    f"Approved courses with reviews: {counts['active_courses']} | "
+                    f"teacher ratings changed: {counts['ratings_updated']}"
+                )
             for item in report.get("skipped", []):
-                self.stdout.write(f"{item['code']} [{item['index']}] {item['reason']}")
+                self.stdout.write(f"{item['code']} [{item['index']}] {item['reason']} {item.get('course_id', '')}")

@@ -135,35 +135,47 @@ class Course(models.Model):
         # Atomically increment deleted_reviews_count for this course.
         Course.objects.filter(pk=self.pk).update(deleted_reviews_count=F("deleted_reviews_count") + 1)
 
+    RATING_DIMENSIONS = {
+        "attr_difficulty": Difficulty.values,
+        "attr_workload": Workload.values,
+        "attr_grading": Grading.values,
+        "attr_gain": Gain.values,
+    }
+
+    @classmethod
+    def review_metrics(cls):
+        """Use the same review population for individual edits and catalog reconciliation."""
+        rated = Q(only_text=False)
+        return {
+            "review_count": Count("id"),
+            "mean_score": Avg("overall_rating", filter=rated),
+            **{
+                f"mean_{field}": Avg(
+                    Case(*(When(**{field: value}, then=Value(rank)) for rank, value in enumerate(values, 1))),
+                    filter=rated,
+                )
+                for field, values in cls.RATING_DIMENSIONS.items()
+            },
+        }
+
+    @classmethod
+    def rating_values(cls, stats):
+        # The original scales are one-based. Keep Python's round-to-even
+        # tie-breaking after averaging, including exactly half-way scores.
+        ratings = {
+            "rating_reviews_count": stats["review_count"],
+            "rating_score": round(float(stats["mean_score"] or 0), 1),
+        }
+        for field, values in cls.RATING_DIMENSIONS.items():
+            mean = stats[f"mean_{field}"]
+            ratings[field] = values[round(mean) - 1] if mean is not None else None
+        return ratings
+
     def recompute_aggregates(self) -> None:
         """Recalculate all review dimensions in one query inside the caller's transaction."""
         Course.objects.select_for_update(no_key=True).only("pk").get(pk=self.pk)
-        dimensions = {
-            "attr_difficulty": self.Difficulty.values,
-            "attr_workload": self.Workload.values,
-            "attr_grading": self.Grading.values,
-            "attr_gain": self.Gain.values,
-        }
-        # The original scales are one-based. Keep Python's round-to-even
-        # tie-breaking after averaging, including exactly half-way scores.
-        averages = {
-            field: Avg(
-                Case(*(When(**{field: value}, then=Value(rank)) for rank, value in enumerate(values, 1))),
-                filter=Q(only_text=False),
-            )
-            for field, values in dimensions.items()
-        }
-        stats = self.reviews.aggregate(
-            count=Count("id"), score=Avg("overall_rating", filter=Q(only_text=False)), **averages
-        )
-        Course.objects.filter(pk=self.pk).update(
-            rating_reviews_count=stats["count"],
-            rating_score=round(float(stats["score"] or 0), 1),
-            **{
-                field: values[round(stats[field]) - 1] if stats[field] is not None else None
-                for field, values in dimensions.items()
-            },
-        )
+        stats = self.reviews.aggregate(**self.review_metrics())
+        Course.objects.filter(pk=self.pk).update(**self.rating_values(stats))
 
 
 class CourseReviewQuerySet(models.QuerySet):

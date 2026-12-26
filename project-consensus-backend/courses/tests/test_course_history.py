@@ -16,6 +16,7 @@ from core.management.commands.catalog_verify import snapshot
 from core.models import CatalogSyncRun
 from courses.models import Course, CourseReview, CourseVote
 from courses.services import course_history
+from courses.services.course_aggregates import rating_mismatches, recompute_course_aggregates_after_review_change
 from courses.services.course_history import repair_history
 from courses.services.course_sync import CourseSyncError, synchronize_courses
 from courses.tests.test_course_release import CourseReleaseFixture, key
@@ -37,9 +38,128 @@ class CourseHistoryTests(CourseReleaseFixture, TransactionTestCase):
         }
         self.document.update(schema="course-update-v2", history=[self.row])
 
-    def repair(self, reviewed=None):
+    def repair(self, reviewed=None, *, approve=()):
         src = self.load()
-        return repair_history(src.path, src.sha256, reviewed=reviewed)
+        return repair_history(src.path, src.sha256, reviewed=reviewed, approve_active=approve)
+
+    def rated_review(self, score=9):
+        user = get_user_model().objects.create_user(username="author")
+        review = CourseReview.objects.create(
+            author=user, course=self.course, overall_rating=score, term_year=2025,
+            term_semester="fall", content="Do not copy this into a plan",
+        )
+        recompute_course_aggregates_after_review_change(course=self.course)
+        return review
+
+    def test_approved_review_stays_on_original_course_and_both_teacher_ratings_change(self):
+        review = self.rated_review()
+        CourseVote.objects.create(course=self.course, user=review.author, value="recommend")
+        Course.objects.filter(pk=self.course.pk).update(rating_recommend_count=1)
+        other = get_user_model().objects.create_user(username="reader")
+        CourseReview.objects.create(
+            author=other, course=self.course, only_text=True, content="No rating",
+            term_year=2025, term_semester="fall",
+        )
+        recompute_course_aggregates_after_review_change(course=self.course)
+        protected = list(CourseReview.objects.order_by("pk").values())
+        self.assertEqual(self.repair()["payload"]["skipped"][0]["reason"], "user_activity")
+        approved = [self.course.pk]
+        plan = self.repair(approve=approved)
+        self.assertNotIn(review.content, json.dumps(plan))
+        self.assertEqual(plan["payload"]["counts"]["ratings_updated"], 2)
+        self.assertEqual(plan["payload"]["changes"][0]["activity"]["reviews"], 2)
+        with self.assertRaisesRegex(CommandError, "drift"):
+            self.repair(plan)
+        result = self.repair(plan, approve=approved)
+        self.assertEqual(result["counts"]["active_courses"], 1)
+        self.assertEqual(list(CourseReview.objects.order_by("pk").values()), protected)
+        self.assertEqual(CourseVote.objects.get().course_id, self.course.pk)
+        self.course.refresh_from_db()
+        self.assertEqual((self.course.rating_score, self.course.rating_reviews_count), (9, 2))
+        new = self.course.teachers.get()
+        self.teacher.refresh_from_db()
+        self.assertEqual((self.teacher.rating_overall, self.teacher.rating_reviews_count), (None, 0))
+        self.assertEqual((new.rating_overall, new.rating_reviews_count), (9, 1))
+        self.assertEqual(self.repair()["already_applied"], result["run_id"])
+        self.assertEqual(synchronize_courses(self.load()).counts["teacher_created"], 0)
+
+    def test_refresh_weights_reviews_across_courses_for_both_existing_teachers(self):
+        review = self.rated_review(10)
+        self.b["kind"] = "existing"
+        del self.b["directory_url"], self.b["title"]
+        other = Teacher.objects.create(**{f: self.b[f] for f in ("name", "email", "department")})
+        shared = Course.objects.create(subject_code="OTHER", title="Shared", term_year=2025, term_semester="fall")
+        shared.teachers.add(self.teacher, other)
+        CourseReview.objects.create(course=shared, author=review.author, overall_rating=2, content="Shared")
+        user = get_user_model().objects.create_user(username="another")
+        CourseReview.objects.create(course=shared, author=user, overall_rating=3, content="Also shared")
+        recompute_course_aggregates_after_review_change(course=shared)
+        approved = [self.course.pk]
+        plan = self.repair(approve=approved)
+        self.assertEqual(plan["payload"]["create"], {})
+        self.repair(plan, approve=approved)
+        self.teacher.refresh_from_db()
+        other.refresh_from_db()
+        self.assertEqual((self.teacher.rating_overall, self.teacher.rating_reviews_count), (2.5, 2))
+        self.assertEqual((other.rating_overall, other.rating_reviews_count), (5, 3))
+        self.assertEqual(rating_mismatches("default"), {"teachers": 0, "courses": 0, "votes": 0})
+
+    def test_only_text_review_does_not_create_scores_or_allow_another_approval(self):
+        user = get_user_model().objects.create_user(username="reader")
+        CourseReview.objects.create(
+            author=user, course=self.course, only_text=True, content="Text only",
+            term_year=2025, term_semester="fall",
+        )
+        recompute_course_aggregates_after_review_change(course=self.course)
+        approved = [self.course.pk]
+        plan = self.repair(approve=approved)
+        self.assertEqual(plan["payload"]["teacher_ratings"], {})
+        result = self.repair(plan, approve=approved)
+        self.assertEqual(self.repair(approve=approved)["already_applied"], result["run_id"])
+        with self.assertRaisesRegex(CourseSyncError, "amend"):
+            self.repair(approve=[self.teacher.pk])
+        self.assertEqual(rating_mismatches("default")["teachers"], 0)
+
+    def test_stale_vote_or_dimension_cannot_be_overwritten_by_roster_repair(self):
+        self.rated_review()
+        approved = [self.course.pk]
+        plan = self.repair(approve=approved)
+        Course.objects.filter(pk=self.course.pk).update(attr_difficulty="hard", rating_recommend_count=1)
+        self.assertEqual(rating_mismatches("default"), {"courses": 1, "votes": 1, "teachers": 0})
+        with self.assertRaisesRegex(CourseSyncError, "reconciliation"):
+            self.repair(plan, approve=approved)
+        self.assertFalse(CatalogSyncRun.objects.exists())
+        self.assertEqual(self.course.teachers.get(), self.teacher)
+
+    def test_approval_requires_matching_review_terms_uuid_and_unchanged_activity(self):
+        review = self.rated_review()
+        approved = [self.course.pk]
+        with self.assertRaisesRegex(CourseSyncError, "uniquely match"):
+            self.repair(approve=[self.teacher.pk])
+        plan = self.repair(approve=approved)
+        CourseReview.objects.filter(pk=review.pk).update(overall_rating=6)
+        with self.assertRaisesRegex(CommandError, "drift"):
+            self.repair(plan, approve=approved)
+        for year in (None, 2024):
+            CourseReview.objects.filter(pk=review.pk).update(term_year=year)
+            with self.assertRaisesRegex(CourseSyncError, "term"):
+                self.repair(approve=approved)
+        self.assertFalse(CatalogSyncRun.objects.exists())
+        self.assertEqual(self.course.teachers.get(), self.teacher)
+
+    def test_reconciliation_failure_rolls_back_creation_roster_and_scores(self):
+        self.rated_review()
+        approved = [self.course.pk]
+        plan = self.repair(approve=approved)
+        with patch.object(course_history, "rating_mismatches", return_value={"teachers": 1}):
+            with self.assertRaisesRegex(CourseSyncError, "reconciliation"):
+                self.repair(plan, approve=approved)
+        self.assertFalse(CatalogSyncRun.objects.exists())
+        self.assertEqual(Teacher.objects.count(), 1)
+        self.assertEqual(self.course.teachers.get(), self.teacher)
+        self.teacher.refresh_from_db()
+        self.assertEqual(self.teacher.rating_overall, 9)
+        self.repair(plan, approve=approved)
 
     def test_cli_reuses_course_id_and_created_teacher_once_across_terms(self):
         source = self.load()

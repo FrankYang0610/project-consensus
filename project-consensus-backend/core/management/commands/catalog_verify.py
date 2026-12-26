@@ -17,6 +17,7 @@ from django.utils.dateparse import parse_datetime
 from core.catalog_sync import content_hash
 from courses.models import Course
 from courses.serializers import CourseSerializer
+from courses.services.course_aggregates import rating_mismatches
 from courses.services.course_release import HISTORY_KIND
 from teachers.models import Teacher
 from teachers.serializers import TeacherSerializer
@@ -60,25 +61,29 @@ def ledger_value(obj, field):
     return normalized(value)
 
 
-def reviewed_history_links(run, database):
+def reviewed_history(run, database):
     """Resolve new instructor UUIDs from the same run as the sealed repair plan."""
     plan = run.plan
     unsigned = {key: value for key, value in plan.items() if key != "fingerprint"}
     if plan.get("kind") != HISTORY_KIND or plan.get("fingerprint") != content_hash(unsigned):
         raise CommandError(f"Invalid course history plan for run {run.pk}")
     created = dict(
-        run.changes.using(database).filter(model_label="teachers.teacher")
+        run.changes.using(database).filter(model_label="teachers.teacher", before={})
         .values_list("evidence__course_teacher", "object_id")
     )
     if created.keys() != plan["payload"]["create"].keys():
         raise CommandError(f"Missing or unexpected teacher creations for run {run.pk}")
-    return {
+    links = {
         row["course_id"]: {
             "before": sorted(row["before"].values()),
             "after": sorted(pk or created[key] for key, pk in row["after"].items()),
         }
         for row in plan["payload"]["changes"]
     }
+    ratings = {
+        created.get(key, key): delta for key, delta in plan["payload"].get("teacher_ratings", {}).items()
+    }
+    return links, ratings
 
 
 def values_equal(actual, expected):
@@ -166,7 +171,8 @@ class Command(BaseCommand):
         errors, report = [], {}
         current = snapshot(database)
         ownership, created, written = {}, set(), set()
-        repairs = {}
+        repairs, ratings = {}, {}
+        verify_ratings = False
         if options["run"]:
             from core.models import CatalogSyncChange, CatalogSyncRun
             runs = {row.pk: row for row in CatalogSyncRun.objects.using(database).filter(
@@ -175,10 +181,12 @@ class Command(BaseCommand):
                 raise CommandError("One or more requested sync runs do not exist.")
             for run in runs.values():
                 if run.kind == HISTORY_KIND:
-                    approved = reviewed_history_links(run, database)
+                    approved, scores = reviewed_history(run, database)
                     if options["stage"] != "courses" or repairs.keys() & approved.keys():
                         raise CommandError("Expected one course-stage history correction per existing course.")
                     repairs.update(approved)
+                    verify_ratings |= "teacher_ratings" in run.plan["payload"]
+                    ratings.update(scores)
             errors.extend(
                 f"Run {run.pk} has not completed successfully"
                 for run in runs.values()
@@ -196,6 +204,9 @@ class Command(BaseCommand):
                         errors.append(f"Invalid teacher department change {change.pk}")
                 if not change.before:
                     created.add(object_key)
+                if change.model_label == "teachers.teacher" and {"rating_overall", "rating_reviews_count"} & change.after.keys():
+                    if run.kind != HISTORY_KIND or change.object_id not in ratings:
+                        errors.append(f"Unapproved rating change {change.pk}")
                 for field, after in change.after.items():
                     key = (*object_key, field)
                     if change.model_label == "courses.course" and field == "teachers":
@@ -229,6 +240,15 @@ class Command(BaseCommand):
                 if ownership.get(("courses.course", course_id, "teachers")) != expected:
                     errors.append(f"Course history plan and ledger differ for {course_id}")
             report["approved_history_courses"] = len(repairs)
+            if verify_ratings:
+                for pk, delta in ratings.items():
+                    for field in ("rating_overall", "rating_reviews_count"):
+                        expected = {side: delta[side][field] for side in ("before", "after")}
+                        if ownership.get(("teachers.teacher", pk, field)) != expected:
+                            errors.append(f"Rating plan and ledger differ for {pk} {field}")
+                report["rating_mismatches"] = rating_mismatches(database)
+                if any(report["rating_mismatches"].values()):
+                    errors.append("Rating reconciliation failed.")
         report["statistics"] = {label: len(rows) for label, rows in current.items()}
         report["snapshot_sha256"] = digest(current)
         if options["snapshot_out"]:
@@ -277,6 +297,8 @@ class Command(BaseCommand):
                     if fields:
                         changed[object_id] = fields
                     unexpected = set(fields) - allowed.get(label, set())
+                    if label == "teachers.Teacher" and object_id in ratings:
+                        unexpected.difference_update(("rating_overall", "rating_reviews_count"))
                     if label == "teachers.Teacher" and ("teachers.teacher", object_id, "department") in ownership:
                         unexpected.discard("department")
                     if unexpected:
