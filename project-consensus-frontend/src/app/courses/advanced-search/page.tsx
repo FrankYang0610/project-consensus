@@ -64,19 +64,7 @@ export default function CourseAdvancedSearchPage() {
                   />
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     {courses.map(course => (
-                      <CoursePreviewCard
-                        key={course.courseId}
-                        courseId={course.courseId}
-                        subjectCode={course.subjectCode}
-                        title={course.title}
-                        term={course.term}
-                        terms={course.terms}
-                        rating={course.rating}
-                        attributes={course.attributes}
-                        teachers={course.teachers}
-                        department={course.department}
-                        lastUpdated={course.lastUpdated}
-                      />
+                      <CoursePreviewCard key={course.courseId} {...course} />
                     ))}
                   </div>
                   {/* Infinite scroll sentinel + retry (handled by useInfiniteList) */}

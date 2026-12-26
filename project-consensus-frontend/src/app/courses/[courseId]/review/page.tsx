@@ -20,7 +20,7 @@ import {
 import { useI18n } from "@/hooks/use-i18n";
 import { cn } from "@/lib/utils";
 import { stripHtmlTags } from "@/lib/html-utils";
-import { formatTerm, sortTerms } from "@/lib/course-utils";
+import { canReviewCourse, formatTerm, sortTerms } from "@/lib/course-utils";
 import { fetchCourseById, createCourseReview, fetchCourseReviews, updateCourseReview } from "@/lib/api/course";
 import { useResource } from "@/hooks/use-resource";
 import type { Course, CourseReview } from "@/types";
@@ -93,9 +93,6 @@ export default function CourseReviewCreatePage({ params }: { params: Promise<{ c
     <>
       <SiteNavigation />
       <main className="max-w-3xl mx-auto p-4 sm:py-8">
-        <h1 className="text-2xl font-semibold mb-4">
-          {t(editing ? "courses.reviewForm.editTitle" : "courses.reviewForm.title")}
-        </h1>
         {user ? (
           <ReviewEditor key={`${courseId}:${user.id}:${editing}`} courseId={courseId} editing={editing} />
         ) : !isLoading && <Button onClick={openLoginModal}>{t("auth.login")}</Button>}
@@ -117,8 +114,16 @@ function ReviewEditor({ courseId, editing }: { courseId: string; editing: boolea
   if (loading) return <p role="status">{t("courses.reviewForm.loading")}</p>;
   if (error) return <Button onClick={retry}>{t("common.loadFailedRetry")}</Button>;
   if (!data?.course) return <p>{t("courses.detail.courseNotFound")}</p>;
+  if (!canReviewCourse(data.course.level)) return <p role="status">{t("courses.detail.transferCredit")}</p>;
   if (editing && !data.review) return <p role="alert">{t("courses.reviewForm.missing")}</p>;
-  return <ReviewForm course={data.course} review={data.review} />;
+  return (
+    <>
+      <h1 className="text-2xl font-semibold mb-4">
+        {t(editing ? "courses.reviewForm.editTitle" : "courses.reviewForm.title")}
+      </h1>
+      <ReviewForm course={data.course} review={data.review} />
+    </>
+  );
 }
 
 function ReviewForm({ course, review }: { course: Course; review?: CourseReview }) {

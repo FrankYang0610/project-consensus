@@ -39,7 +39,7 @@ import { cn } from "@/lib/utils";
 import { useI18n } from "@/hooks/use-i18n";
 import * as Slider from "@radix-ui/react-slider";
 import { StarRating } from "@/components/StarRating";
-import { formatTerm, sortTerms, validateRating } from "@/lib/course-utils";
+import { canReviewCourse, formatTerm, sortTerms, validateRating } from "@/lib/course-utils";
 import { formatDateTimeDisplay } from "@/lib/time-utils";
 import type {
   SemesterKey,
@@ -442,6 +442,7 @@ export function CourseDetailCard({
   const { t, language } = useI18n();
   const { isLoggedIn, openLoginModal } = useApp();
   const orderedTerms = React.useMemo(() => sortTerms(terms?.length ? terms : [term]), [terms, term]);
+  const reviewable = canReviewCourse(level);
   const safeRating = validateRating(rating.score);
   const courseLinksOnLeft = otherTeacherCourses.length < 3;
   const courseLinks = <CourseLinksSection courseHomepageUrl={courseHomepageUrl} syllabusUrl={syllabusUrl} />;
@@ -482,44 +483,50 @@ export function CourseDetailCard({
           </div>
 
           {/* Rating and Voting Section */}
-          <div className="flex items-center justify-between border-t pt-3">
-            <div className="flex items-center gap-3">
-              {safeRating > 0 ? (
-                <div className="flex items-center gap-2">
-                  <StarRating score10={rating.score} halfSteps />
-                  <span className="text-2xl font-bold">{safeRating.toFixed(1)}</span>
-                  <span className="text-sm text-muted-foreground">/ 10</span>
+          {reviewable ? (
+            <div className="flex items-center justify-between border-t pt-3">
+              <div className="flex items-center gap-3">
+                {safeRating > 0 ? (
+                  <div className="flex items-center gap-2">
+                    <StarRating score10={rating.score} halfSteps />
+                    <span className="text-2xl font-bold">{safeRating.toFixed(1)}</span>
+                    <span className="text-sm text-muted-foreground">/ 10</span>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <span className="text-lg font-medium text-muted-foreground">{t("courses.card.rating.noRating")}</span>
+                  </div>
+                )}
+                <div className="text-sm text-muted-foreground">
+                  <Users className="w-4 h-4 inline mr-1" />
+                  {t("courses.card.rating.reviews", { count: rating.reviewsCount })}
                 </div>
-              ) : (
-                <div className="flex items-center gap-2">
-                  <span className="text-lg font-medium text-muted-foreground">{t("courses.card.rating.noRating")}</span>
-                </div>
-              )}
-              <div className="text-sm text-muted-foreground">
-                <Users className="w-4 h-4 inline mr-1" />
-                {t("courses.card.rating.reviews", { count: rating.reviewsCount })}
               </div>
+              {/* Interactive Voting Buttons */}
+              <VoteButtons key={courseId} courseId={courseId} userVote={userVote} rating={rating} />
             </div>
-            {/* Interactive Voting Buttons */}
-            <VoteButtons key={courseId} courseId={courseId} userVote={userVote} rating={rating} />
-          </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">{t("courses.detail.transferCredit")}</p>
+          )}
         </div>
       </CardHeader>
 
       <CardContent className="space-y-4 px-6 pt-1 pb-5">
         {/* Course Attributes Grid */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          {(['difficulty', 'workload', 'grading', 'gain'] as const).map((attr) => (
-            <div key={attr} className="text-center p-4 rounded-lg bg-muted/50 hover:bg-muted/70 transition-colors">
-              <div className="text-xs text-muted-foreground mb-2">
-                {t(`courses.card.attributes.${attr}`)}
+        {reviewable && (
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            {(['difficulty', 'workload', 'grading', 'gain'] as const).map((attr) => (
+              <div key={attr} className="text-center p-4 rounded-lg bg-muted/50 hover:bg-muted/70 transition-colors">
+                <div className="text-xs text-muted-foreground mb-2">
+                  {t(`courses.card.attributes.${attr}`)}
+                </div>
+                <div className="font-semibold text-sm">
+                  {t(`courses.card.adjectives.${attributes[attr] || 'unknown'}`)}
+                </div>
               </div>
-              <div className="font-semibold text-sm">
-                {t(`courses.card.adjectives.${attributes[attr] || 'unknown'}`)}
-              </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
 
         {/* Two-Column Layout */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
@@ -643,97 +650,101 @@ export function CourseDetailCard({
             {!courseLinksOnLeft && courseLinks}
 
             {/* AI Summary */}
-            <div>
-              <h3 className="text-base font-semibold mb-4 flex items-center gap-2">
-                <Sparkles className="w-5 h-5" /> {t("courses.detail.aiSummary")}
-              </h3>
-              <div className="p-4 rounded-lg border bg-muted/30">
-                <div className="text-sm text-muted-foreground">
-                  {typeof aiSummary === 'string' && aiSummary.trim().length > 0
-                    ? aiSummary
-                    : t("courses.detail.noAiSummary")}
+            {reviewable && (
+              <div>
+                <h3 className="text-base font-semibold mb-4 flex items-center gap-2">
+                  <Sparkles className="w-5 h-5" /> {t("courses.detail.aiSummary")}
+                </h3>
+                <div className="p-4 rounded-lg border bg-muted/30">
+                  <div className="text-sm text-muted-foreground">
+                    {typeof aiSummary === 'string' && aiSummary.trim().length > 0
+                      ? aiSummary
+                      : t("courses.detail.noAiSummary")}
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
           </div>
         </div>
 
         {/* Reviews Header and Filters */}
-        <div className="border-t pt-4 space-y-3">
-          {/* Header Row */}
-          <div className="flex items-center justify-between">
-            <h3 className="text-base font-semibold">{t("courses.detail.reviews.title")}</h3>
-            <Button size="sm" asChild>
-              <Link
-                prefetch={false}
-                href={`/courses/${courseId}/review${(userHasReview ? '?edit=1' : '')}`}
-                onClick={(e) => { if (!isLoggedIn) { e.preventDefault(); openLoginModal(); } }}
-              >
-                {userHasReview ? t("courses.detail.reviews.editReview") : t("courses.detail.reviews.writeReview")}
-              </Link>
-            </Button>
-          </div>
-          {/* Alert Bar */}
-          <Alert>
-            <AlertDescription>
-              {t("courses.detail.reviews.deletedNotice", {
-                count: rating.deletedReviewsCount ?? 0,
-              })}
-            </AlertDescription>
-          </Alert>
+        {reviewable && (
+          <div className="border-t pt-4 space-y-3">
+            {/* Header Row */}
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold">{t("courses.detail.reviews.title")}</h3>
+              <Button size="sm" asChild>
+                <Link
+                  prefetch={false}
+                  href={`/courses/${courseId}/review${(userHasReview ? '?edit=1' : '')}`}
+                  onClick={(e) => { if (!isLoggedIn) { e.preventDefault(); openLoginModal(); } }}
+                >
+                  {userHasReview ? t("courses.detail.reviews.editReview") : t("courses.detail.reviews.writeReview")}
+                </Link>
+              </Button>
+            </div>
+            {/* Alert Bar */}
+            <Alert>
+              <AlertDescription>
+                {t("courses.detail.reviews.deletedNotice", {
+                  count: rating.deletedReviewsCount ?? 0,
+                })}
+              </AlertDescription>
+            </Alert>
 
-          {/* Filters Row */}
-          <div className="rounded-lg border bg-background/60 px-3 py-3">
-            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between md:gap-6">
-              {/* Left cluster: Sort + Term */}
-              <div className="flex items-center gap-4 flex-wrap">
-                <div className="flex items-center gap-2 min-w-0">
-                  <Label className="text-xs w-12 shrink-0 text-muted-foreground">{t("courses.detail.reviews.sort.label")}</Label>
-                  <SortDropdown
-                    value={filterState.sort}
-                    onValueChange={filterCallbacks.onSortChange}
-                  />
+            {/* Filters Row */}
+            <div className="rounded-lg border bg-background/60 px-3 py-3">
+              <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between md:gap-6">
+                {/* Left cluster: Sort + Term */}
+                <div className="flex items-center gap-4 flex-wrap">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Label className="text-xs w-12 shrink-0 text-muted-foreground">{t("courses.detail.reviews.sort.label")}</Label>
+                    <SortDropdown
+                      value={filterState.sort}
+                      onValueChange={filterCallbacks.onSortChange}
+                    />
+                  </div>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Label className="text-xs w-12 shrink-0 text-muted-foreground">{t("courses.detail.reviews.term.label")}</Label>
+                    <TermsDropdown
+                      terms={orderedTerms}
+                      format={(tm: { year: number; semester: SemesterKey }) => formatTerm(tm, t)}
+                      selected={filterState.selectedTerms}
+                      onSelectionChange={filterCallbacks.onTermsChange}
+                    />
+                  </div>
                 </div>
-                <div className="flex items-center gap-2 min-w-0">
-                  <Label className="text-xs w-12 shrink-0 text-muted-foreground">{t("courses.detail.reviews.term.label")}</Label>
-                  <TermsDropdown
-                    terms={orderedTerms}
-                    format={(tm: { year: number; semester: SemesterKey }) => formatTerm(tm, t)}
-                    selected={filterState.selectedTerms}
-                    onSelectionChange={filterCallbacks.onTermsChange}
-                  />
-                </div>
-              </div>
-              {/* Right cluster: Rating + Total + Apply */}
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3 flex-1 md:justify-end">
-                <div className="flex items-center gap-2 sm:gap-3 flex-wrap flex-1">
-                  <div className="flex items-center gap-2 flex-1 min-w-0">
-                    <Label className="text-xs w-10 sm:w-12 shrink-0 text-muted-foreground">{t("courses.detail.reviews.rating.label")}</Label>
-                    <div className="flex-1 min-w-[140px] sm:min-w-[240px] max-w-[360px]">
-                      <RatingSlider
-                        minVal={filterState.ratingMin}
-                        maxVal={filterState.ratingMax}
-                        onRangeChange={filterCallbacks.onRatingChange}
-                      />
+                {/* Right cluster: Rating + Total + Apply */}
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3 flex-1 md:justify-end">
+                  <div className="flex items-center gap-2 sm:gap-3 flex-wrap flex-1">
+                    <div className="flex items-center gap-2 flex-1 min-w-0">
+                      <Label className="text-xs w-10 sm:w-12 shrink-0 text-muted-foreground">{t("courses.detail.reviews.rating.label")}</Label>
+                      <div className="flex-1 min-w-[140px] sm:min-w-[240px] max-w-[360px]">
+                        <RatingSlider
+                          minVal={filterState.ratingMin}
+                          maxVal={filterState.ratingMax}
+                          onRangeChange={filterCallbacks.onRatingChange}
+                        />
+                      </div>
+                    </div>
+                    <div className="text-xs text-muted-foreground whitespace-nowrap shrink-0">
+                      {t("courses.detail.reviews.totalReviews", { count: filteredReviewsCount ?? 0 })}
                     </div>
                   </div>
-                  <div className="text-xs text-muted-foreground whitespace-nowrap shrink-0">
-                    {t("courses.detail.reviews.totalReviews", { count: filteredReviewsCount ?? 0 })}
+                  <div className="flex justify-end sm:justify-start shrink-0">
+                    <Button
+                      size="sm"
+                      className="h-8 px-3 text-xs sm:h-9 sm:px-4 sm:text-sm"
+                      onClick={filterCallbacks.onApplyFilters}
+                    >
+                      {t("courses.detail.reviews.apply")}
+                    </Button>
                   </div>
-                </div>
-                <div className="flex justify-end sm:justify-start shrink-0">
-                  <Button
-                    size="sm"
-                    className="h-8 px-3 text-xs sm:h-9 sm:px-4 sm:text-sm"
-                    onClick={filterCallbacks.onApplyFilters}
-                  >
-                    {t("courses.detail.reviews.apply")}
-                  </Button>
                 </div>
               </div>
             </div>
           </div>
-        </div>
+        )}
 
       </CardContent>
     </Card>

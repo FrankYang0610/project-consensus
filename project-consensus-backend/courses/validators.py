@@ -2,7 +2,12 @@ from __future__ import annotations
 
 from rest_framework import serializers
 
-from .models import CourseReview
+from .models import Course, CourseReview
+
+
+def validate_reviewable(course: Course) -> None:
+    if course.level == Course.Level.L0:
+        raise serializers.ValidationError({"courseId": "Transfer credits cannot be reviewed or rated."})
 
 
 def validate_curriculum_structure(value):
@@ -44,6 +49,7 @@ RATING_FIELDS = {"attr_difficulty", "attr_workload", "attr_grading", "attr_gain"
 
 def validate_course_review(attrs: dict, instance: CourseReview | None) -> dict:
     """A term belongs to the review, whether or not the user chooses to rate."""
+    validate_reviewable(instance.course if instance else attrs["course"])
     # Null carries no score. Changing the rating mode requires onlyText.
     if attrs.get("overall_rating") is None:
         attrs.pop("overall_rating", None)

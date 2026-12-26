@@ -36,6 +36,23 @@ class ReviewWriteTests(TestCase):
         self.detail = f"/api/reviews/{response.json()['id']}/"
         return response.json()
 
+    def test_transfer_credits_are_readable_but_not_rateable(self):
+        transfer = create_course("0")
+        url = f"/api/courses/{transfer.pk}/"
+        self.assertEqual(self.client.get(url).json()["level"], "0")
+        for endpoint, payload in (
+            (url + "reviews/", self.text_only),
+            ("/api/reviews/", self.text_only | self.rated | {"courseId": str(transfer.pk)}),
+            (url + "vote/", {"voteType": "recommend"}),
+        ):
+            with self.subTest(endpoint=endpoint):
+                response = self.client.post(endpoint, payload, format="json")
+                self.assertEqual(response.status_code, 400, response.json())
+                self.assertIn("courseId", response.json())
+        self.assertFalse(transfer.reviews.exists())
+        self.assertFalse(transfer.votes.exists())
+        self.create_review(**self.rated)
+
     def test_review_and_reply_pagination_break_ties_by_id(self):
         def pages(path, field):
             rows = []

@@ -8,6 +8,10 @@ export function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
+export function canReviewCourse(level: Course['level']): boolean {
+  return level !== '0';
+}
+
 export function validateRating(rating: number): number {
   return clamp(rating, 0, 10);
 }

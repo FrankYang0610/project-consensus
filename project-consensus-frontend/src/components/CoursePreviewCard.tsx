@@ -14,7 +14,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/hooks/use-i18n";
 import { StarRating } from "@/components/StarRating";
-import { formatPreviewTerm, validateRating } from "@/lib/course-utils";
+import { canReviewCourse, formatPreviewTerm, validateRating } from "@/lib/course-utils";
 import { formatDateTimeDisplay } from "@/lib/time-utils";
 import type { SemesterKey, TeacherInfo } from "@/types";
 
@@ -25,6 +25,7 @@ export interface CoursePreviewCardProps {
   courseId: string;
   subjectCode: string;
   title: string;
+  level?: string;
   term: {
     year: number;
     semester: SemesterKey;
@@ -84,6 +85,7 @@ export function CoursePreviewCard({
   courseId,
   subjectCode,
   title,
+  level,
   term,
   terms,
   rating,
@@ -118,10 +120,9 @@ export function CoursePreviewCard({
     </CardHeader>
   );
 
-  // Local star rating for preview card
-
-
-  const ContentBlock = (
+  const ContentBlock = !canReviewCourse(level) ? (
+    <CardContent className="pt-0 text-sm text-muted-foreground">{t("courses.detail.transferCredit")}</CardContent>
+  ) : (
     <CardContent className="pt-0">
       <div className="flex flex-col gap-3">
         {/* Rating Row */}

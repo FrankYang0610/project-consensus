@@ -380,6 +380,7 @@
       "noLinkAvailable": "暫無連結",
       "voteFailed": "投票未儲存，請重試。",
       "loading": "正在載入課程…",
+      "transferCredit": "此紀錄僅用作學分轉移，不開放評價和投票。",
       "courseNotFound": "找不到課程。",
       "reviews": {
         "title": "點評",

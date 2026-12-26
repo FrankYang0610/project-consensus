@@ -380,6 +380,7 @@
       "noLinkAvailable": "暂无链接",
       "voteFailed": "投票未保存，请重试。",
       "loading": "正在加载课程…",
+      "transferCredit": "此记录仅用于学分转换，不开放评价和投票。",
       "courseNotFound": "课程未找到。",
       "reviews": {
         "title": "点评",
