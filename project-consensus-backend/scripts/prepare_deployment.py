@@ -53,8 +53,10 @@ def pinned_releases(repo, data, pin):
             raise ValueError(f"Release must not be an LFS pointer: {path}")
         document = json.loads(raw)
         schema = document.get("schema") if isinstance(document, dict) else None
-        if schema == "course-update-v1":
+        if schema in ("course-update-v1", "course-update-v2"):
             valid = (isinstance(document.get("teachers"), dict)
+                     and (schema == "course-update-v1" or
+                          (isinstance(document.get("history"), list) and document["history"]))
                      and isinstance(document.get("terms"), dict) and document["terms"]
                      and all(isinstance(term, dict) and isinstance(term.get("subjects"), list)
                              and term["subjects"] for term in document["terms"].values()))

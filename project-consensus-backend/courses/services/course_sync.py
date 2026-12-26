@@ -31,6 +31,7 @@ from courses.models import Course
 from courses.services.course_release import (
     PROFILE,
     CourseSyncError,
+    history_receipt,
     read_term,
     resolve_teachers,
     unique_object,
@@ -146,6 +147,8 @@ class SourceBundle:
     teachers: dict[str, dict] | None = None
     unchanged_records: int = 0
     deferred: tuple[dict, ...] = ()
+    requires_history: bool = False
+    history_variants: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -259,6 +262,7 @@ class SyncPlan:
             "run_id": self.run_id,
             "fingerprint": self.reviewed.get("fingerprint"),
             "deferred": list(self.source.deferred),
+            "history_variants": self.source.history_variants,
             "source": {
                 "path": str(self.source.path),
                 "sha256": self.source.sha256,
@@ -850,19 +854,11 @@ def _prepare_record(record: dict[str, Any], record_index: int) -> PreparedRecord
     )
 
 
-def load_course_source(
-    source_path: Path,
-    term: str,
-    expected_sha256: str,
-    expected_records: int,
-) -> SourceBundle:
+def read_course_file(source_path: Path, expected_sha256: str):
     path = Path(source_path).expanduser().resolve()
-    academic_term = parse_academic_term(term)
     expected_hash = str(expected_sha256 or "").strip().lower()
     if not re.fullmatch(r"[0-9a-f]{64}", expected_hash):
         raise CourseSyncError("Expected SHA-256 must be 64 hexadecimal characters.")
-    if expected_records < 0:
-        raise CourseSyncError("Expected record count cannot be negative.")
     if not path.is_file():
         raise CourseSyncError(f"Course source file does not exist: {path}")
 
@@ -884,6 +880,19 @@ def load_course_source(
         payload = json.loads(source_bytes, object_pairs_hook=unique_object)
     except (UnicodeError, json.JSONDecodeError) as error:
         raise CourseSyncError(f"Unable to parse course source JSON: {error}") from error
+    return path, actual_hash, payload
+
+
+def load_course_source(
+    source_path: Path,
+    term: str,
+    expected_sha256: str,
+    expected_records: int,
+) -> SourceBundle:
+    academic_term = parse_academic_term(term)
+    if expected_records < 0:
+        raise CourseSyncError("Expected record count cannot be negative.")
+    path, actual_hash, payload = read_course_file(source_path, expected_sha256)
     if isinstance(payload, dict):
         section, teachers = read_term(
             payload,
@@ -911,6 +920,8 @@ def load_course_source(
             teachers=teachers,
             unchanged_records=section["unchanged_records"],
             deferred=tuple(section["deferred"]),
+            requires_history="history" in payload,
+            history_variants=section.get("history_variants", {}),
         )
     if not isinstance(payload, list):
         raise CourseSyncError("Course source JSON must be a top-level list.")
@@ -1320,6 +1331,10 @@ def build_sync_plan(
     lock_courses: bool = False,
     database: str = "default",
 ) -> SyncPlan:
+    if source.requires_history:
+        receipt = history_receipt(source.sha256, database)
+        if not receipt or receipt.postprocess_status != "completed":
+            raise CourseSyncError("Complete repair_course_history for this release before syncing terms.")
     resolver = (
         TeacherResolver(database) if source.teachers is None else ReleaseResolver(source, database)
     )
@@ -1552,7 +1567,7 @@ def _apply_plan(plan: SyncPlan, run, database: str) -> None:
     CatalogSyncChange.objects.using(database).bulk_create(ledger, batch_size=250)
 
 
-def _invalidate_catalog() -> None:
+def invalidate_catalog() -> None:
     cache.delete(COURSE_STATS_CACHE_KEY)
     invalidate_teacher_directory()
 
@@ -1596,7 +1611,7 @@ def synchronize_courses(
         plan.run_id = str(run.pk)
         _apply_plan(plan, run, database)
         finalize_run(run, plan.counts, database)
-        commit_cache(run, _invalidate_catalog, database)
+        commit_cache(run, invalidate_catalog, database)
     run.refresh_from_db(using=database)
     report_postprocess_failure(run.pk, run.postprocess_status, run.postprocess_error)
     return plan
@@ -1616,6 +1631,7 @@ def render_human_report(plan: SyncPlan) -> str:
         f"Selected records: {source['selected_records']}",
         f"Prepared records: {source['unique_records']}",
         f"Unchanged source records omitted: {source['unchanged_records']}",
+        f"Subjects routed to historical review: {len(report['history_variants'])}",
         f"Fully or partly deferred subjects: {len(report['deferred'])}",
         f"Exact duplicates removed: {source['duplicate_records']}",
         f"Teacher exact matches: {counts['teacher_exact']}",

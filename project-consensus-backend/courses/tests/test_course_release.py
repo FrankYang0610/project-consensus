@@ -36,7 +36,7 @@ def key(row):
     return content_hash([row[f] for f in ("name", "email", "department")])[:16]
 
 
-class CourseReleaseTests(TemporarySourceMixin, TransactionTestCase):
+class CourseReleaseFixture(TemporarySourceMixin):
     def setUp(self):
         super().setUp()
         CatalogDatabaseIdentity.objects.get_or_create(singleton=1)
@@ -118,6 +118,8 @@ class CourseReleaseTests(TemporarySourceMixin, TransactionTestCase):
             expected_teacher_created=plan.counts["teacher_created"],
         )
 
+
+class CourseReleaseTests(CourseReleaseFixture, TransactionTestCase):
     def test_reviewed_identities_are_sets_and_cross_term_replay_is_empty(self):
         summer = self.load()
         preview = synchronize_courses(summer)
@@ -287,7 +289,7 @@ class CourseReleaseTests(TemporarySourceMixin, TransactionTestCase):
 
     def test_committed_cache_error_is_not_reported_as_a_rollback(self):
         source = self.load()
-        with patch.object(course_sync, "_invalidate_catalog", side_effect=RuntimeError("offline")):
+        with patch.object(course_sync, "invalidate_catalog", side_effect=RuntimeError("offline")):
             with self.assertRaisesRegex(CommandError, "committed.*cache processing failed"):
                 self.apply(source, synchronize_courses(source))
         run = CatalogSyncRun.objects.get()

@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
@@ -13,8 +14,10 @@ from django.core.serializers.json import DjangoJSONEncoder
 from django.db.models import DateTimeField
 from django.utils.dateparse import parse_datetime
 
+from core.catalog_sync import content_hash
 from courses.models import Course
 from courses.serializers import CourseSerializer
+from courses.services.course_release import HISTORY_KIND
 from teachers.models import Teacher
 from teachers.serializers import TeacherSerializer
 
@@ -55,6 +58,27 @@ def ledger_value(obj, field):
     if isinstance(obj._meta.get_field(field), DateTimeField) and value is not None:
         return value.isoformat()
     return normalized(value)
+
+
+def reviewed_history_links(run, database):
+    """Resolve new instructor UUIDs from the same run as the sealed repair plan."""
+    plan = run.plan
+    unsigned = {key: value for key, value in plan.items() if key != "fingerprint"}
+    if plan.get("kind") != HISTORY_KIND or plan.get("fingerprint") != content_hash(unsigned):
+        raise CommandError(f"Invalid course history plan for run {run.pk}")
+    created = dict(
+        run.changes.using(database).filter(model_label="teachers.teacher")
+        .values_list("evidence__course_teacher", "object_id")
+    )
+    if created.keys() != plan["payload"]["create"].keys():
+        raise CommandError(f"Missing or unexpected teacher creations for run {run.pk}")
+    return {
+        row["course_id"]: {
+            "before": sorted(row["before"].values()),
+            "after": sorted(pk or created[key] for key, pk in row["after"].items()),
+        }
+        for row in plan["payload"]["changes"]
+    }
 
 
 def values_equal(actual, expected):
@@ -142,12 +166,19 @@ class Command(BaseCommand):
         errors, report = [], {}
         current = snapshot(database)
         ownership, created, written = {}, set(), set()
+        repairs = {}
         if options["run"]:
             from core.models import CatalogSyncChange, CatalogSyncRun
             runs = {row.pk: row for row in CatalogSyncRun.objects.using(database).filter(
                 pk__in=options["run"]).only("kind", "status", "postprocess_status", "completed_at")}
             if len(runs) != len(set(options["run"])):
                 raise CommandError("One or more requested sync runs do not exist.")
+            for run in runs.values():
+                if run.kind == HISTORY_KIND:
+                    approved = reviewed_history_links(run, database)
+                    if options["stage"] != "courses" or repairs.keys() & approved.keys():
+                        raise CommandError("Expected one course-stage history correction per existing course.")
+                    repairs.update(approved)
             errors.extend(
                 f"Run {run.pk} has not completed successfully"
                 for run in runs.values()
@@ -167,6 +198,10 @@ class Command(BaseCommand):
                     created.add(object_key)
                 for field, after in change.after.items():
                     key = (*object_key, field)
+                    if change.model_label == "courses.course" and field == "teachers":
+                        after = sorted(after)
+                        if change.before and (run.kind != HISTORY_KIND or change.object_id not in repairs):
+                            errors.append(f"Unapproved course teacher change {change.object_id}")
                     if field not in {"updated_at", "last_updated"}:
                         written.add(object_key)
                     if key in ownership and not values_equal(ownership[key]["after"], change.before.get(field)):
@@ -190,6 +225,10 @@ class Command(BaseCommand):
                 if not values_equal(actual, values["after"]):
                     errors.append(f"Ledger after mismatch {label} {object_id} {field}")
             report["ledger_fields_checked"] = len(ownership)
+            for course_id, expected in repairs.items():
+                if ownership.get(("courses.course", course_id, "teachers")) != expected:
+                    errors.append(f"Course history plan and ledger differ for {course_id}")
+            report["approved_history_courses"] = len(repairs)
         report["statistics"] = {label: len(rows) for label, rows in current.items()}
         report["snapshot_sha256"] = digest(current)
         if options["snapshot_out"]:
@@ -209,9 +248,18 @@ class Command(BaseCommand):
             for label, rows in before.items():
                 if label == "course_teacher_links":
                     old_links, new_links = set(map(tuple, rows)), set(map(tuple, current[label]))
-                    lost = old_links - new_links
                     old_courses = set(before["courses.Course"])
-                    unexpected_added = [link for link in new_links - old_links if link[0] in old_courses]
+                    expected = old_links.copy()
+                    prior = defaultdict(list)
+                    for course_id, teacher_id in rows:
+                        prior[course_id].append(teacher_id)
+                    for course_id, sets in repairs.items():
+                        if course_id not in old_courses or sorted(prior[course_id]) != sets["before"]:
+                            errors.append(f"History baseline mismatch for {course_id}")
+                        expected.difference_update((course_id, t) for t in sets["before"])
+                        expected.update((course_id, t) for t in sets["after"])
+                    lost = expected - new_links
+                    unexpected_added = [link for link in new_links - expected if link[0] in old_courses]
                     if lost or unexpected_added:
                         errors.append(f"M2M removed={len(lost)} or existing Course links added={len(unexpected_added)}")
                     if options["stage"] == "teachers" and old_links != new_links:

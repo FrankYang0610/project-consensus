@@ -28,6 +28,23 @@ OUTPUT = f"{DB}/{FILE}"
 DOC = "documentations/production-plan.md"
 
 
+class CourseHistoryReleaseTest(unittest.TestCase):
+    def test_history_must_be_present_and_nonempty(self):
+        header = b'{"schema":"course-update-v2","teachers":{},"terms":{"20261":{"subjects":[{}]}}'
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git(repo, "init", "-q")
+            for suffix in (b'}', b',"history":[]}', b',"history":[{}]}'):
+                put(repo, FILE, header + suffix)
+                git(repo, "add", FILE)
+                tree = git(repo, "write-tree")
+                if suffix == b',"history":[{}]}':
+                    self.assertIn(OUTPUT, deploy.pinned_releases(repo, repo, tree))
+                else:
+                    with self.assertRaisesRegex(ValueError, "Unsupported or empty"):
+                        deploy.pinned_releases(repo, repo, tree)
+
+
 class DeploymentTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
