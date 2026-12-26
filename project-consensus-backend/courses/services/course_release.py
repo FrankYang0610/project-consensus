@@ -349,6 +349,7 @@ def resolve_teachers(teachers, database):
             run__kind__in=("courses", HISTORY_KIND),
             run__status="applied",
             model_label="teachers.teacher",
+            before={},
         )
         .values_list("evidence__course_teacher", "object_id")
     )

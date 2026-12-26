@@ -175,7 +175,7 @@ Base path: `/api/` (DRF Router)
 
 - Auto-update trigger: When course reviews are created, updated, or deleted, recalculates aggregate fields for the course (see `CourseReviewViewSet.perform_create/perform_update/perform_destroy`)
 - Recalculation rules:
-  - `rating_reviews_count`: only counts reviews with `only_text = false` (text-only reviews not included in rating sample)
+  - `rating_reviews_count` counts all course reviews including text-only reviews. Teacher rating counts include only scored reviews.
   - `rating_score`: only averages `overall_rating` from reviews with `only_text = false`, rounded to 1 decimal place; if no rating reviews, defaults to `0.0`
 - Reply count: After creating/deleting replies, updates parent review's `replies_count`
 
@@ -301,7 +301,8 @@ Never run imports at build time, worker startup or as a migration.
 For an existing database with the two legacy imports and the teacher update already
 applied, the only new migration is `courses.0003_allow_level_zero`. It registers the
 official level `0` for transfer credits in Django forms. The PostgreSQL migration
-has no table or data changes. Level filters still group these subjects under Other.
+has no table or data changes. Level filters group these entries under Other.
+They remain visible as catalog references. Review and vote writes return HTTP 400.
 Inspect the plan and stop on unrelated pending migrations. If this migration is
 already applied, check the release version before starting term imports.
 
@@ -327,17 +328,21 @@ python manage.py catalog_verify "${verify[@]}" --snapshot-out "$verify_work/befo
 
 Use a verified backup, the independently approved file digest and a stable
 `CATALOG_TARGET_REALM` unique to this database. Run in Bash from the backend.
-The v1 format has no historical repair step.
+The v1 format has no historical repair step. For a first Fall 2026 import use
+the complete `-r2.json` file for history and every term. Earlier files remain
+available for audit. Do not apply both versions. If an earlier version has
+already run on this target, reconcile its ledger before proceeding.
 
 ```bash
 umask 077
 python manage.py migrate --check --database default
-python manage.py catalog_preflight --database default --json
-source_file=database/releases/polyu-course-updates-2026-fall.json
+python manage.py catalog_preflight --database default --check-ratings --json
+source_file=database/releases/polyu-course-updates-2026-fall-r2.json
 history_work=$(mktemp -d)
 history_args=(--database default --source "$source_file" --expected-sha256 "${COURSE_SHA256:?}" --json)
 python manage.py repair_course_history "${history_args[@]}" --dry-run \
-  --plan-out "$history_work/plan.json" > "$history_work/preview.json"
+  --plan-out "$history_work/default.json" > "$history_work/preview.json"
+plan="$history_work/default.json"
 ```
 
 Review the concrete before and after teacher sets, new teachers, catalog changes,
@@ -345,25 +350,45 @@ already correct records and each skip. A correction identifies one course by cod
 its complete original instructor identities, title, original term and all term tags.
 Each term has a zero-based index into the frozen merged seed and the original
 staff labels. Blank registers may only unlink the sole `Unknown` placeholder.
-An unresolved directory identity stops the release. A missing or ambiguous
-course, changed history, occupied destination or evidence of reviews, votes,
-aggregate ratings or summaries leaves that course untouched by this step.
-Investigate unexpected differences before approving the batch.
+An unresolved directory identity stops the release. Missing or ambiguous courses,
+changed history and occupied destinations cannot be overridden. Courses with
+user activity are skipped by default. Investigate every unexpected skip before
+applying. The receipt covers the entire batch, including skipped rows.
 
-Reviews belong to a course UUID. [Teacher averages](services/course_aggregates.py)
-use its **current** instructors, and a review can omit the term. Reassigning a
-reviewed course could credit past ratings to a different teacher. Keep skipped
-courses intact. A confirmed new instructor set can get its own course and reviews.
+**Optional, before applying anything.** For an incorrect historical instructor
+assignment, verify every review's term and the class roster for the original
+course. Keep the course unchanged if its instructor group is uncertain. A new
+term's roster alone cannot establish a past assignment. For each confirmed
+correction, use the UUID from the **target** preview. Add one `--approve-active`
+per course and produce a new plan. Never approve the skip list in bulk.
+
+```bash
+history_args+=(--approve-active "${CONFIRMED_COURSE_UUID:?}")
+plan="$history_work/reviewed.json"
+python manage.py repair_course_history "${history_args[@]}" --dry-run \
+  --plan-out "$plan" > "$history_work/reviewed-preview.json"
+```
+
+Only reviewed courses with at least one review and a covered term on every
+review qualify. Check `changes[].activity`, `teacher_ratings` and all remaining
+skips. [Teacher averages](services/course_aggregates.py) are recalculated from
+individual scored reviews across every course, including teachers losing their
+last rating. A new teacher's key resolves to a UUID during creation. The command
+writes only changed teacher averages and counts. It checks course counts, scores,
+four dimensions, vote totals and teacher ratings against the underlying rows
+before committing. Keep the same approval flags for application and retry.
 
 ```bash
 python manage.py repair_course_history "${history_args[@]}" --apply \
-  --apply-plan "$history_work/plan.json" > "$history_work/result.json"
+  --apply-plan "$plan" > "$history_work/result.json"
 python manage.py repair_course_history "${history_args[@]}" --dry-run
+python manage.py catalog_preflight --database default --check-ratings --json
 ```
 
-Only reviewed instructor links and explicit department, offering department,
-teaching type and category changes may be corrected. No course, teacher or
-user content is removed. New teachers are created only for eligible changes.
+Course edits cover reviewed instructor links and explicit department, offering
+department, teaching type and category changes. Reviews stay on the same UUID.
+No course, teacher or user content is removed. New teachers are created only
+for eligible changes.
 The transaction rechecks the plan under PostgreSQL locks. If writers are active,
 retry with a fresh preview during a quieter interval. A committed history run
 is a receipt for this exact file, including skips. Replaying it does not undo
@@ -392,7 +417,7 @@ for every term preview. For v2, the completed history run must precede this step
 umask 077
 python manage.py migrate --check --database default
 python manage.py catalog_preflight --database default --json
-source_file=database/releases/polyu-course-updates-2026-fall.json
+source_file=database/releases/polyu-course-updates-2026-fall-r2.json
 work=$(mktemp -d)
 args=(--database default --term 20242 --source "$source_file"
       --expected-sha256 "${COURSE_SHA256:?}" --expected-records 6958 --json)
@@ -408,6 +433,7 @@ python manage.py sync_courses "${args[@]}" --apply --apply-plan "$work/plan.json
   --expect-course-created "${COURSES_CREATED:?}" --expect-course-updated "${COURSES_UPDATED:?}" \
   --expect-teacher-created "${TEACHERS_CREATED:?}" > "$work/result.json"
 python manage.py sync_courses "${args[@]}" --dry-run > "$work/recheck.json"
+python manage.py catalog_preflight --database default --check-ratings --json
 ```
 
 Require zero creates and updates on recheck. Compare term tags, teacher sets,

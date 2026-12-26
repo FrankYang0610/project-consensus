@@ -380,6 +380,7 @@
       "noLinkAvailable": "No link available",
       "voteFailed": "Could not save your vote. Please retry.",
       "loading": "Loading course…",
+      "transferCredit": "Transfer credit only. Reviews and votes are unavailable.",
       "courseNotFound": "Course not found.",
       "reviews": {
         "title": "Reviews",

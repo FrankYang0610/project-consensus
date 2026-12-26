@@ -16,7 +16,6 @@ import { ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fetchCourseDepartments } from "@/lib/api/course";
 import { useI18n } from "@/hooks/use-i18n";
-import { useDebounce } from "@/hooks/use-debounce";
 
 type MultiSelectOption = {
   value: string;
@@ -41,11 +40,6 @@ export function CourseFilterBar({ className, onApply }: CourseFilterBarProps) {
   const [filterCategories, setFilterCategories] = React.useState<string[]>([]);
   const [levels, setLevels] = React.useState<string[]>([]);
   const [teacherName, setTeacherName] = React.useState("");
-
-  // Debounce text inputs for better performance (300ms for filter inputs)
-  const debouncedSubjectCode = useDebounce(subjectCode, 300);
-  const debouncedSubjectTitle = useDebounce(subjectTitle, 300);
-  const debouncedTeacherName = useDebounce(teacherName, 300);
 
   const categorySelectOptions: MultiSelectOption[] = [
     { value: "all", label: t("courses.topbar.category.all") },
@@ -102,16 +96,15 @@ export function CourseFilterBar({ className, onApply }: CourseFilterBarProps) {
   };
 
   const handleApply = () => {
-    // Use debounced values for text inputs
     onApply?.({
       category,
       sort,
-      subjectCode: debouncedSubjectCode,
-      subjectTitle: debouncedSubjectTitle,
+      subjectCode,
+      subjectTitle,
       departments,
       categories: filterCategories,
       levels,
-      teacherName: debouncedTeacherName
+      teacherName,
     });
   };
 

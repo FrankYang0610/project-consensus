@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { formatPreviewTerm, sortTerms } from '../src/lib/course-utils';
+import { canReviewCourse, formatPreviewTerm, sortTerms } from '../src/lib/course-utils';
 import { formatDateTimeDisplay, formatRelativeTime } from '../src/lib/time-utils';
 
 const t = (key: string) => key.split('.').at(-1)!;
+test('only transfer credits disable reviews, including on the legacy API', () => {
+  assert.equal(canReviewCourse('0'), false);
+  for (const level of [undefined, '', '1', '6']) assert.equal(canReviewCourse(level), true);
+});
+
 const spring = { year: 2024, semester: 'spring' } as const;
 const fall = { year: 2024, semester: 'fall' } as const;
 

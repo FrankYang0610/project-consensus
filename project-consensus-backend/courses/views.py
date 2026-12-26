@@ -59,6 +59,7 @@ from .services import (
 )
 from .services.course_filters import CourseFilter, CourseReviewFilter
 from .services.course_exceptions import ServiceError, NotFoundError
+from .validators import validate_reviewable
 
 
 logger = logging.getLogger(__name__)
@@ -203,7 +204,7 @@ class CourseViewSet(viewsets.ReadOnlyModelViewSet):
         Returns minimal payload with latest counts and current userVote.
         """
         course = self.get_object()
-
+        validate_reviewable(course)
         serializer = CourseVoteInputSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 

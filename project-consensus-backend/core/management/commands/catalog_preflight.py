@@ -36,6 +36,7 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("--database", default="default")
         parser.add_argument("--allow-pending", action="append", default=[], metavar="APP.MIGRATION")
+        parser.add_argument("--check-ratings", action="store_true", help="Reconcile stored scores and votes with reviews.")
         parser.add_argument("--json", action="store_true")
 
     def handle(self, *args, **options):
@@ -67,6 +68,14 @@ class Command(BaseCommand):
         errors.extend(applied_schema_errors)
         if not pending:
             errors.extend(error for error in schema_errors if error not in errors)
+        if options["check_ratings"]:
+            if pending or errors:
+                errors.append("Rating checks require the current schema.")
+            else:
+                from courses.services.course_aggregates import rating_mismatches
+                stats["rating_mismatches"] = rating_mismatches(database)
+                if any(stats["rating_mismatches"].values()):
+                    errors.append("Stored rating or vote aggregates differ from their source records.")
         if stats.get("courses") and not applied_schema_errors:
             stats.update(course_statistics(database))
             duplicates = stats["duplicate_course_identities"]
