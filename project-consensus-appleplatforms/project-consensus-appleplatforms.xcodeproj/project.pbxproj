@@ -6,8 +6,13 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		5FA100012F63208000EE1A16 /* NukeUI in Frameworks */ = {isa = PBXBuildFile; productRef = 5FA100112F63208000EE1A16 /* NukeUI */; };
+		5FA100022F63208000EE1A16 /* SwiftSoup in Frameworks */ = {isa = PBXBuildFile; productRef = 5FA100122F63208000EE1A16 /* SwiftSoup */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
-		5FF667FB2F63207F00EE1A16 /* project-consensus-appleplatforms.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "project-consensus-appleplatforms.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		5FF667FB2F63207F00EE1A16 /* polyu.life.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = polyu.life.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -23,6 +28,8 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				5FA100012F63208000EE1A16 /* NukeUI in Frameworks */,
+				5FA100022F63208000EE1A16 /* SwiftSoup in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -40,7 +47,7 @@
 		5FF667FC2F63207F00EE1A16 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				5FF667FB2F63207F00EE1A16 /* project-consensus-appleplatforms.app */,
+				5FF667FB2F63207F00EE1A16 /* polyu.life.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -65,9 +72,11 @@
 			);
 			name = "project-consensus-appleplatforms";
 			packageProductDependencies = (
+				5FA100112F63208000EE1A16 /* NukeUI */,
+				5FA100122F63208000EE1A16 /* SwiftSoup */,
 			);
 			productName = "project-consensus-appleplatforms";
-			productReference = 5FF667FB2F63207F00EE1A16 /* project-consensus-appleplatforms.app */;
+			productReference = 5FF667FB2F63207F00EE1A16 /* polyu.life.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -90,10 +99,16 @@
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				en,
+				"zh-Hans",
+				"zh-Hant",
 				Base,
 			);
 			mainGroup = 5FF667F22F63207F00EE1A16;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				5FA100212F63208000EE1A16 /* XCRemoteSwiftPackageReference "Nuke" */,
+				5FA100222F63208000EE1A16 /* XCRemoteSwiftPackageReference "SwiftSoup" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 5FF667FC2F63207F00EE1A16 /* Products */;
 			projectDirPath = "";
@@ -377,6 +392,38 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		5FA100212F63208000EE1A16 /* XCRemoteSwiftPackageReference "Nuke" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/kean/Nuke";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 12.8.0;
+			};
+		};
+		5FA100222F63208000EE1A16 /* XCRemoteSwiftPackageReference "SwiftSoup" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/scinfu/SwiftSoup";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.7.5;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		5FA100112F63208000EE1A16 /* NukeUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 5FA100212F63208000EE1A16 /* XCRemoteSwiftPackageReference "Nuke" */;
+			productName = NukeUI;
+		};
+		5FA100122F63208000EE1A16 /* SwiftSoup */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 5FA100222F63208000EE1A16 /* XCRemoteSwiftPackageReference "SwiftSoup" */;
+			productName = SwiftSoup;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 5FF667F32F63207F00EE1A16 /* Project object */;
 }

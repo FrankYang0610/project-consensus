@@ -1,34 +1,40 @@
 import SwiftUI
 
 struct LatestCourseReviewsView: View {
+    @Environment(AuthStore.self) private var auth
+    @Environment(LocalizationManager.self) private var l10n
+
     @State private var reviews: [CourseReview] = []
     @State private var isLoading = true
     @State private var errorMessage: String?
     @State private var currentPage = 1
     @State private var hasMore = true
-    @State private var showBetaInfo = false
 
     var body: some View {
         NavigationStack {
             Group {
                 if isLoading && reviews.isEmpty {
-                    ProgressView("Loading reviews...")
+                    ProgressView(l10n.t("reviews.loading"))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let errorMessage, reviews.isEmpty {
                     ContentUnavailableView {
-                        Label("Failed to Load", systemImage: "exclamationmark.triangle")
+                        Label(l10n.t("common.failedToLoad"), systemImage: "exclamationmark.triangle")
                     } description: {
                         Text(errorMessage)
                     } actions: {
-                        Button("Retry") { Task { await loadReviews() } }
+                        Button(l10n.t("common.retry")) { Task { await loadReviews() } }
+                            .liquidButtonStyle(prominent: true)
                     }
                 } else {
                     ScrollView {
-                        LazyVStack(spacing: 16) {
+                        LazyVStack(spacing: 14) {
                             ForEach(reviews) { review in
                                 NavigationLink {
                                     CourseReviewDestinationView(review: review)
                                 } label: {
-                                    CourseReviewPreviewCard(review: review)
+                                    CourseReviewPreviewCard(review: review) {
+                                        await toggleLike(review)
+                                    }
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -39,27 +45,25 @@ struct LatestCourseReviewsView: View {
                             }
                         }
                         .padding(.horizontal)
-                        .padding(.top, 8)
+                        .padding(.vertical, 10)
+                    }
+                    .refreshable {
+                        await loadReviews()
                     }
                 }
             }
-            .navigationTitle("Latest Reviews")
+            .liquidCanvasBackground()
+            .navigationTitle(l10n.t("reviews.latestTitle"))
             .toolbar {
-                ToolbarItem(placement: .secondaryAction) {
-                    Button {
-                        showBetaInfo = true
-                    } label: {
-                        Image(systemName: "info.circle")
-                    }
-                    .accessibilityLabel("Beta feature info")
+                ToolbarItem(placement: .primaryAction) {
+                    AccountToolbarButton()
                 }
             }
-            .alert("Beta Notice", isPresented: $showBetaInfo) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text("This app is currently in beta. Account login, posting and liking, and translation are not supported yet. Forum post content and course review content currently support text-only display.")
+            .task {
+                if reviews.isEmpty {
+                    await loadReviews()
+                }
             }
-            .task { await loadReviews() }
         }
     }
 
@@ -103,11 +107,27 @@ struct LatestCourseReviewsView: View {
         } catch {}
         isLoading = false
     }
+
+    private func toggleLike(_ review: CourseReview) async {
+        guard auth.isAuthenticated else {
+            auth.requireAuth {}
+            return
+        }
+        do {
+            let updated: CourseReview = try await APIService.shared.post("/reviews/\(review.id)/toggle_like/")
+            if let idx = reviews.firstIndex(where: { $0.id == updated.id }) {
+                reviews[idx] = updated
+            }
+        } catch {
+            auth.showToast(error.localizedDescription)
+        }
+    }
 }
 
-private struct CourseReviewDestinationView: View {
+struct CourseReviewDestinationView: View {
     let review: CourseReview
 
+    @Environment(LocalizationManager.self) private var l10n
     @State private var course: Course?
     @State private var isLoading = true
     @State private var errorMessage: String?
@@ -117,18 +137,20 @@ private struct CourseReviewDestinationView: View {
             if let course {
                 CourseDetailView(course: course, initialReviewId: review.id)
             } else if isLoading {
-                ProgressView("Loading course...")
+                ProgressView(l10n.t("courses.loadingCourses"))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ContentUnavailableView {
-                    Label("Course Not Found", systemImage: "exclamationmark.triangle")
+                    Label(l10n.t("error.notFound"), systemImage: "exclamationmark.triangle")
                 } description: {
-                    Text(errorMessage ?? "Unable to load the course for this review.")
+                    Text(errorMessage ?? l10n.t("common.failedToLoad"))
                 } actions: {
-                    Button("Retry") { Task { await loadCourse() } }
+                    Button(l10n.t("common.retry")) { Task { await loadCourse() } }
+                        .liquidButtonStyle(prominent: true)
                 }
             }
         }
+        .liquidCanvasBackground()
         .task(id: review.id) { await loadCourse() }
     }
 
@@ -143,8 +165,4 @@ private struct CourseReviewDestinationView: View {
         }
         isLoading = false
     }
-}
-
-#Preview {
-    LatestCourseReviewsView()
 }
