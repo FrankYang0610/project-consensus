@@ -6,7 +6,7 @@
 
 公开仓的 `project-consensus-backend/database` 是子模块。审核通过的公开提交决定数据仓提交。部署仓的同一路径为普通目录，两个分支均保留生产初始化文件，只从被锁定的数据提交提取 `releases/*.json`。原始名单、`teacher_refresh/`、私有证据和数据库快照留在数据维护环境。
 
-在数据仓执行 `python3 -B teacher_refresh/verify_sources.py`。来源完整性与身份审核分别验收。按[本地模拟手册](simulated-migration.md)核对发行包，保留独立 SHA-256 回执。新增发行文件使用新名称，禁止覆盖或删除已发布版本。发行文件用普通 Git，原始课程数据的 LFS 规则保持不变。
+在数据仓执行 `python3 -B teacher_refresh/verify_sources.py` 核对历史初始化输入。每次刷新另行冻结新名单和证据，按[本地模拟手册](simulated-migration.md)核对发行包，保留独立 SHA-256 回执。新增发行文件使用新名称，禁止覆盖或删除已发布版本。发行文件用普通 Git，原始课程数据的 LFS 规则保持不变。
 
 ## 2. 从公开仓到部署仓
 
@@ -79,14 +79,16 @@ python -B manage.py catalog_preflight --json \
 
 ### 单独执行教师更新
 
-进入同一后端实例的 `project-consensus-backend/`。从独立回执提供 `TEACHER_SHA256`，先预览。只在获准后单独执行，禁止挂到构建、Web 或 Worker 启动。不要执行课程同步。
+2027 春季教师包按已完成的旧教师更新、课程 R2 和 R3 验收。先检查这三批的运行及缓存回执。在当前教师包验收后，用这次的目录生成后续课程包。旧课程包内的身份键包含当时的院系，转系后重放可能被拒绝。保留旧账本，不要修改旧包、手工改回院系或放宽匹配条件。
+
+进入同一后端实例的 `project-consensus-backend/`。从独立回执取得单个文件名 `TEACHER_RELEASE` 和文件摘要 `TEACHER_SHA256`，在本次维护终端设置。先预览，获准后单独应用。禁止挂到构建、Web 或 Worker 启动。教师更新期间不要执行课程同步。
 
 ```bash
 set -eu
 umask 077
 : "${CATALOG_TARGET_REALM:?}" "${TEACHER_SHA256:?}"
 RUN_ROOT=$(mktemp -d)
-SOURCE=database/releases/polyu-teacher-updates-2026-12-25.json
+SOURCE="database/releases/${TEACHER_RELEASE:?}"
 teacher_sync() {
   python -B manage.py sync_teacher_release --database default \
     --source "$SOURCE" --expected-sha256 "$TEACHER_SHA256" --json "$@"

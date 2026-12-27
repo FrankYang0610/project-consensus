@@ -72,6 +72,141 @@ class TeacherReleaseTests(SourceMixin, TransactionTestCase):
         with self.assertRaisesRegex(TeacherSyncError, "ledger"):
             build_release(*args)
 
+    def _rehearse_refresh(self, **changes):
+        other = Teacher.objects.create(name="Other Teacher", email="other@example.org", department="Old")
+        first = self.source([context(self.teacher), context(other)])
+        synchronize_teachers(first, reviewed_plan=build_teacher_plan(first))
+        baseline = {"teachers.Teacher": {str(t["id"]): t for t in Teacher.objects.values()}}
+        second = self.source([{**context(self.teacher), **changes}])
+        result = synchronize_teachers(second, reviewed_plan=build_teacher_plan(second))
+        return baseline, [result["run_id"]], "spring"
+
+    def test_export_refresh_on_existing_binding_only_carries_the_new_observation(self):
+        args = self._rehearse_refresh(title="Professor")
+        data = build_release(*args)
+        row, = data["teachers"]
+        entry, = row["bindings"]
+        self.assertEqual(row["after"], {"title": "Professor"})
+        self.assertTrue(entry["requires_existing"])
+        observed, = entry["observations"]
+        self.assertEqual(observed["title"], "Professor")
+        self.assertNotIn(str(self.teacher.pk), json.dumps(data))
+        # Replay the portable package on a target with the first round still in place.
+        TeacherAppointmentEvidence.objects.filter(observation__title="Professor").delete()
+        Teacher.objects.filter(pk=self.teacher.pk).update(title="")
+        sha = write_release(data, self.path)
+        plan, _ = sync_release(data, sha)
+        counts = plan["payload"]["counts"]
+        self.assertEqual((counts["teacher_updated"], counts["bindings_created"], counts["observations_created"]), (1, 0, 1))
+        sync_release(data, sha, reviewed=plan)
+        self.assertEqual(sync_release(data, sha)[0]["payload"]["counts"]["observations_created"], 0)
+        self.assertEqual(TeacherSourceBinding.objects.count(), 2)
+        self.assertEqual(TeacherAppointmentEvidence.objects.count(), 3)
+
+    def test_profile_only_refresh_reuses_the_exact_prior_observation(self):
+        data = build_release(*self._rehearse_refresh(office="A123"))
+        row, = data["teachers"]
+        self.assertEqual(row["after"], {"office": "A123"})
+        self.assertEqual(len(row["bindings"][0]["observations"]), 1)
+        self.assertEqual(TeacherAppointmentEvidence.objects.count(), 2)
+        TeacherAppointmentEvidence.objects.filter(binding__teacher=self.teacher).delete()
+        with self.assertRaisesRegex(TeacherSyncError, "Missing required appointment"):
+            sync_release(data, content_hash(data))
+        TeacherSourceBinding.objects.filter(teacher=self.teacher).update(relation_key="different")
+        with self.assertRaisesRegex(TeacherSyncError, "Missing required"):
+            sync_release(data, content_hash(data))
+
+    def test_export_refresh_rejects_other_binding_or_observation_drift(self):
+        args = self._rehearse_refresh(title="Professor")
+        observations = TeacherAppointmentEvidence.objects.exclude(binding__teacher=self.teacher)
+        old = observations.get().source_sha256
+        observations.update(source_sha256="a" * 64)
+        with self.assertRaisesRegex(TeacherSyncError, "evidence"):
+            build_release(*args)
+        observations.update(source_sha256=old)
+        TeacherSourceBinding.objects.exclude(teacher=self.teacher).update(evidence={})
+        with self.assertRaisesRegex(TeacherSyncError, "evidence"):
+            build_release(*args)
+
+    def test_refresh_mixes_reused_and_new_contexts_without_exporting_unrelated_history(self):
+        first = self.source([context(self.teacher)])
+        synchronize_teachers(first, reviewed_plan=build_teacher_plan(first))
+        baseline = {"teachers.Teacher": {str(self.teacher.pk): Teacher.objects.values().get()}}
+        rows = [{**context(self.teacher), "phone": "1234"}, {**context(self.teacher), "role_category": "Joint"}]
+        second = self.source(rows)
+        run = synchronize_teachers(second, reviewed_plan=build_teacher_plan(second))
+        data = build_release(baseline, [run["run_id"]], "mixed")
+        row, = data["teachers"]
+        self.assertEqual(row["after"], {"phone": "1234"})
+        self.assertCountEqual([b.get("requires_existing", False) for b in row["bindings"]], [False, True])
+        self.assertEqual(sum(len(b["observations"]) for b in row["bindings"]), 2)
+
+    def _directory_rehearsal(self):
+        t = self.teacher
+        t.email = ""
+        t.save(update_fields=["email"])
+        listing = "https://www.polyu.edu.hk/x/people/research-students/"
+        creation = CatalogSyncRun.objects.create(
+            kind="courses", status="applied", plan={"source": {"sha256": "a" * 64}},
+        )
+        evidence = {"course_teacher": content_hash([t.name, t.email, t.department])[:16],
+                    "source": {**context(t), "kind": "directory", "directory_url": listing, "labels": ["X: Example Ada"]}}
+        receipt = creation.changes.create(model_label="teachers.teacher", object_id=str(t.pk),
+                                          after=context(t), evidence=evidence)
+        baseline = {"teachers.Teacher": {str(t.pk): Teacher.objects.values().get()}}
+        proof = {"course_creation_sha256": content_hash(["a" * 64, receipt.after, evidence]),
+                 "previous_record_sha256": "b" * 64, "record_sha256": "c" * 64, "detail_sha256": "d" * 64}
+        raw = {**context(t), "source_url": listing, "title": "Research Student",
+               "profile_url": listing + "ada-example/", "refresh_provenance": proof}
+        record, = self.source([raw]).records
+        decision = {"teacher_id": str(t.pk), "raw_digest": record.raw_digest, "reason": "Confirmed official page"}
+        source = self.source([raw], identity_decisions={record.source_key: decision})
+        run = synchronize_teachers(source, reviewed_plan=build_teacher_plan(source))
+        return receipt, (baseline, [run["run_id"]], "directory")
+
+    def test_first_personal_page_requires_the_same_directory_creation(self):
+        receipt, args = self._directory_rehearsal()
+        data = build_release(*args)
+        row, = data["teachers"]
+        self.assertEqual(row["origin"], "course_directory")
+        checksum = write_release(data, self.path)
+        self.assertNotIn(str(self.teacher.pk), self.path.read_text())
+        TeacherAppointmentEvidence.objects.all().delete()
+        TeacherSourceBinding.objects.all().delete()
+        Teacher.objects.update(title="", profile_url="")
+        plan, _ = sync_release(data, checksum)
+        self.assertEqual(plan["payload"]["counts"]["teacher_updated"], 1)
+        sync_release(data, checksum, reviewed=plan)
+        self.assertEqual(sync_release(data, checksum)[0]["payload"]["counts"]["teacher_updated"], 0)
+        self.teacher.refresh_from_db()
+        self.assertEqual(self.teacher.email, "")
+        self.assertEqual(self.teacher.title, "Research Student")
+        receipt.evidence["source"]["labels"] = ["Different label"]
+        receipt.save()
+        with self.assertRaisesRegex(TeacherSyncError, "receipt changed"):
+            sync_release(data, checksum)
+        receipt.evidence["source"]["kind"] = "roster"
+        receipt.save()
+        with self.assertRaisesRegex(TeacherSyncError, "Invalid course directory"):
+            sync_release(data, checksum)
+
+    def test_directory_profile_rejects_missing_proof_and_unapproved_fields(self):
+        receipt, args = self._directory_rehearsal()
+        data = build_release(*args)
+        row, = data["teachers"]
+        row["after"]["phone"] = "1234"
+        row["before"]["phone"] = ""
+        with self.assertRaisesRegex(TeacherSyncError, "Invalid course directory profile"):
+            write_release(data, self.path)
+        data = build_release(*args)
+        obs = data["teachers"][0]["bindings"][0]["observations"][0]
+        obs["refresh_provenance"].pop("previous_record_sha256")
+        with self.assertRaisesRegex(TeacherSyncError, "Incomplete course directory"):
+            write_release(data, self.path)
+        receipt.delete()
+        with self.assertRaisesRegex(TeacherSyncError, "Missing course directory"):
+            build_release(*args)
+
     def test_command_preview_apply_and_repeat(self):
         sha = write_release(self.release, self.path)
         path = self.path.with_name("plan.json")
