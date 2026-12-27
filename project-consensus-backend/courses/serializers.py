@@ -115,7 +115,8 @@ class CourseSerializer(serializers.ModelSerializer):
         """
         teachers_sorted = sort_teachers_by_surname(obj.teachers.all())
         return [
-            {"id": str(t.id), "name": t.name, "avatarUrl": t.avatar_url or None, "department": (t.department or None)}
+            {"id": str(t.id), "name": t.name, "avatarUrl": t.avatar_url or None,
+             "department": t.department or None, "rosterOnly": t.roster_only}
             for t in teachers_sorted
         ]
 
@@ -213,11 +214,17 @@ class ReviewContentSerializer(serializers.ModelSerializer):
         return user.is_authenticated and obj.likes.filter(user=user).exists()
 
 
+class CourseReference(serializers.PrimaryKeyRelatedField):
+    def to_internal_value(self, data):
+        course = super().to_internal_value(data)
+        return course.merged_into or course
+
+
 class CourseReviewSerializer(ReviewContentSerializer):
     sanitize_content = staticmethod(sanitize_course_review_html)
-    courseId = serializers.PrimaryKeyRelatedField(
+    courseId = CourseReference(
         # For reads, exposes the course UUID; for writes, accepts `courseId` or uses context-provided `course`.
-        queryset=Course.objects.all(),
+        queryset=Course.all_objects.select_related("merged_into"),
         source="course",
         required=False,
         error_messages={"does_not_exist": "invalid course courseId"},

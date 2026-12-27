@@ -116,11 +116,17 @@ function ReviewEditor({ courseId, editing }: { courseId: string; editing: boolea
   if (!data?.course) return <p>{t("courses.detail.courseNotFound")}</p>;
   if (!canReviewCourse(data.course.level)) return <p role="status">{t("courses.detail.transferCredit")}</p>;
   if (editing && !data.review) return <p role="alert">{t("courses.reviewForm.missing")}</p>;
+  const rosterNames = data.course.teachers?.filter(teacher => teacher.rosterOnly).map(teacher => teacher.name).join(" / ");
   return (
     <>
       <h1 className="text-2xl font-semibold mb-4">
         {t(editing ? "courses.reviewForm.editTitle" : "courses.reviewForm.title")}
       </h1>
+      {rosterNames && (
+        <p className="mb-4 text-sm text-muted-foreground">
+          {t("teacher.rosterOnly")} · {rosterNames}
+        </p>
+      )}
       <ReviewForm course={data.course} review={data.review} />
     </>
   );

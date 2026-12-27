@@ -17,6 +17,8 @@ from teachers.services.teacher_source import name_tokens
 
 SCHEMA = "course-update-v1"
 HISTORY_SCHEMA = "course-update-v2"
+CONSOLIDATION_SCHEMA = "course-update-v3"
+HISTORY_SCHEMAS = (HISTORY_SCHEMA, CONSOLIDATION_SCHEMA)
 HISTORY_KIND = "course_history"
 HISTORY_FIELDS = {"department", "offering_department", "teaching_type", "course_category"}
 IDENTITY = ("name", "email", "department")
@@ -57,15 +59,13 @@ def _validate_teacher(key, row):
             _require(SHA256.fullmatch(row["owners_sha256"]), f"Invalid owner digest for {key}.")
             _require(_text(row["anchor_subject"]), f"Invalid course anchor for {key}.")
     elif kind == "directory":
-        if "namesakes_sha256" in row:
-            fields.add("namesakes_sha256")
-            _require(
-                SHA256.fullmatch(row["namesakes_sha256"]), f"Invalid namesake guard for {key}."
-            )
         fields.add("directory_url")
         fields.update(set(PROFILE).intersection(row))
     else:
         _require(kind == "roster" and row["email"] == "", f"Invalid roster teacher {key}.")
+    if kind != "existing" and "namesakes_sha256" in row:
+        fields.add("namesakes_sha256")
+        _require(SHA256.fullmatch(row["namesakes_sha256"]), f"Invalid namesake guard for {key}.")
     _require(set(row) == fields, f"Unexpected or missing teacher fields for {key}.")
     identity = [row[field] for field in IDENTITY]
     _require(content_hash(identity)[:16] == key, f"Teacher identity mismatch for {key}.")
@@ -187,7 +187,7 @@ def _validate_term(term, section, teachers, metadata_fields, history_codes):
     return used
 
 
-def _validate_history(changes, teachers):
+def _validate_history(changes, teachers, *, allow_roster_change=False):
     """A correction covers a complete prior course, including all its offerings."""
     _require(isinstance(changes, list) and changes, "Missing historical corrections.")
     seen, targets, additions = set(), set(), set()
@@ -206,8 +206,14 @@ def _validate_history(changes, teachers):
             error,
         )
         for term, source in evidence.items():
+            fields = {"seed_index", "staff"}
+            if allow_roster_change and "seed_staff" in source:
+                fields.add("seed_staff")
+                _require(row["reason"] == "assignment" and isinstance(source["seed_staff"], list)
+                         and source["seed_staff"] and all(map(_text, source["seed_staff"]))
+                         and source["seed_staff"] != source["staff"], error)
             _require(
-                re.fullmatch(r"\d{4}[123]", term) and set(source) == {"seed_index", "staff"}
+                re.fullmatch(r"\d{4}[123]", term) and set(source) == fields
                 and _number(source["seed_index"]) and isinstance(source["staff"], list)
                 and all(map(_text, source["staff"])), error,
             )
@@ -241,14 +247,83 @@ def _validate_history(changes, teachers):
     return additions
 
 
+def _validate_consolidations(document):
+    """One duplicate per subject. A named pair needs the same complete roster on both sides."""
+    base = document["base"]
+    _require(
+        set(base) == {"sha256", "terms"} and SHA256.fullmatch(base["sha256"])
+        and isinstance(base["terms"], list) and base["terms"]
+        and all(re.fullmatch(r"\d{4}[123]", term) for term in base["terms"])
+        and base["terms"] == sorted(set(base["terms"])) and document["terms"].keys() <= set(base["terms"]),
+        "Invalid base release.",
+    )
+    pairs, teachers = document["consolidations"], document["teachers"]
+    _require(isinstance(pairs, list) and pairs, "Missing reviewed consolidations.")
+    seen = set()
+    for row in document["history"]:
+        _require(row["evidence"].keys() <= set(base["terms"]), "History is outside the base inventory.")
+        for key in row["after"]:
+            teacher = teachers.get(key)
+            if teacher and teacher["kind"] == "roster":
+                _require(
+                    all(teacher["name"] in item["staff"] for item in row["evidence"].values()),
+                    f"Missing original timetable label for {row['subject_code']}.",
+                )
+    for pair in pairs:
+        row, keep = pair["duplicate"], pair["retain"]
+        _validate_history([row], teachers)
+        code = row["subject_code"]
+        error = f"Invalid consolidation for {code}."
+        _require(
+            set(pair) == {"duplicate", "retain", "duplicate_sha256", "retain_sha256"}
+            and all(SHA256.fullmatch(pair[k]) for k in ("duplicate_sha256", "retain_sha256"))
+            and code not in seen and not row["catalog"] and len(row["before"]) == 1
+            and row["evidence"].keys() <= set(base["terms"]),
+            error,
+        )
+        seen.add(code)
+        changes = [c for c in document["history"] if c["subject_code"] == code]
+        if row["reason"] == "unlisted":
+            _require(keep == [] and not changes, error)
+            continue
+        _require(row["reason"] == "assignment" and len(row["after"]) == 1 and len(changes) == 1, error)
+        target = changes[0]
+        teacher = teachers[row["after"][0]]
+        _require(
+            target["reason"] == "assignment" and target["before"] == keep and keep != row["before"]
+            and len(keep) == 1 and target["title"] == row["title"] and target["after"] == row["after"]
+            and teacher["kind"] == "roster"
+            and all(item["staff"] == [teacher["name"]]
+                    for part in (target, row) for item in part["evidence"].values()), error,
+        )
+
+
+def check_base_release(document, database):
+    if "base" not in document:
+        return
+    base = document["base"]
+    history = history_receipt(base["sha256"], database)
+    _require(
+        history and history.postprocess_status == "completed" and history.counts.get("skipped") == 0
+        and history.plan["source"] == {"sha256": base["sha256"], **document["source"]},
+        "A completed history repair from the same base inventory is required.",
+    )
+    terms = CatalogSyncRun.objects.using(database).filter(
+        kind="courses", status="applied", postprocess_status="completed", plan__source__sha256=base["sha256"],
+    ).values_list("plan__source__term", flat=True)
+    _require(set(terms) == set(base["terms"]), "Base release term receipts are incomplete or unexpected.")
+
+
 def validate_release(document, metadata_fields):
     """Validate the complete release, including the optional pre-term repair batch."""
     try:
         schema = document.get("schema")
-        _require(schema in (SCHEMA, HISTORY_SCHEMA), "Unsupported course release schema.")
+        _require(schema in (SCHEMA, *HISTORY_SCHEMAS), "Unsupported course release schema.")
         fields = {"schema", "source", "content_sha256", "teachers", "terms"}
-        if schema == HISTORY_SCHEMA:
+        if schema in HISTORY_SCHEMAS:
             fields.add("history")
+        if schema == CONSOLIDATION_SCHEMA:
+            fields.update(("base", "consolidations"))
         _require(
             set(document) == fields
             and document["content_sha256"]
@@ -288,7 +363,11 @@ def validate_release(document, metadata_fields):
                     identifiers.add(value)
         terms = document["terms"]
         _require(isinstance(terms, dict) and terms, "Missing release terms.")
-        used = _validate_history(document["history"], teachers) if schema == HISTORY_SCHEMA else set()
+        used = set()
+        if schema in HISTORY_SCHEMAS:
+            used = _validate_history(document["history"], teachers, allow_roster_change=schema == CONSOLIDATION_SCHEMA)
+        if schema == CONSOLIDATION_SCHEMA:
+            _validate_consolidations(document)
         for term, part in terms.items():
             history_codes = {
                 r["subject_code"] for r in document.get("history", []) if term in r["evidence"]
@@ -377,7 +456,7 @@ def resolve_teachers(teachers, database):
                 content_hash(pool) == row["owners_sha256"], f"Changed teacher owners for {key}."
             )
             linked = Teacher.objects.using(database).filter(
-                pk__in=candidates, courses__subject_code=anchor
+                pk__in=candidates, courses__subject_code=anchor, courses__merged_into_id__isnull=True
             )
             linked_ids = set(linked.values_list("pk", flat=True))
             _require(len(linked_ids) == 1, f"Ambiguous course anchor for {key}.")

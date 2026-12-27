@@ -542,23 +542,28 @@ export function CourseDetailCard({
               </h3>
 
               {/* All Teachers of this course */}
-              {teachers && teachers.length > 0 && (
+              {teachers.length > 0 ? (
                 <div className="space-y-2">
-                  {teachers.map((t) => (
+                  {teachers.map((teacher) => (
                     <Link
                       prefetch={false}
-                      key={t.id}
-                      href={`/teachers/${t.id}`}
+                      key={teacher.id}
+                      href={`/teachers/${teacher.id}`}
                       className="flex items-start gap-4 p-4 rounded-lg border bg-background hover:bg-muted/50 transition-colors"
                     >
-                      <TeacherAvatar name={t.name} avatarUrl={t.avatarUrl} />
+                      <TeacherAvatar name={teacher.name} avatarUrl={teacher.avatarUrl} />
                       <div className="flex-1 min-w-0">
-                        <div className="font-medium text-base truncate">{t.name}</div>
-                        <div className="text-sm text-muted-foreground truncate">{t.department || department || ""}</div>
+                        <div className="font-medium text-base truncate">{teacher.name}</div>
+                        {teacher.rosterOnly && (
+                          <p className="text-xs text-muted-foreground">{t("teacher.rosterOnly")}</p>
+                        )}
+                        <div className="text-sm text-muted-foreground truncate">{teacher.department || department || ""}</div>
                       </div>
                     </Link>
                   ))}
                 </div>
+              ) : (
+                <p className="text-sm text-muted-foreground">{t("teacher.unlisted")}</p>
               )}
 
               {/* Other Teachers */}
@@ -577,7 +582,7 @@ export function CourseDetailCard({
                       >
                         <TeacherAvatar name={course.teacherName} avatarUrl={course.teacherAvatarUrl} />
                         <div className="flex-1 min-w-0">
-                          <div className="text-sm font-medium">{course.teacherName}</div>
+                          <div className="text-sm font-medium">{course.teacherName || t("teacher.unlisted")}</div>
                           <div className="flex items-center gap-2 text-xs text-muted-foreground mt-1">
                             {course.rating.score > 0 ? (
                               <span className="flex items-center gap-1">

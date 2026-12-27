@@ -767,6 +767,9 @@
     "approximateCountNote": "模糊搜索采用相似度匹配；显示的总数为下限，可能还有更多结果。"
   },
   "teacher": {
+    "unlisted": "该授课安排未列出教师姓名。",
+    "rosterOnly": "仅据课表 · 身份待核实",
+    "rosterNote": "此名称来自学校课表，尚未与教师个人资料核实。这里显示的是开课院系。",
     "about": "简介",
     "contact": "联系",
     "email": "邮箱",

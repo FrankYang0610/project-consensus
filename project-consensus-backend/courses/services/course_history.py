@@ -23,10 +23,11 @@ from courses.models import Course, CourseReview, CourseVote
 from courses.services.course_aggregates import rating_mismatches, teacher_rating_changes
 from courses.services.course_release import (
     HISTORY_KIND,
-    HISTORY_SCHEMA,
+    HISTORY_SCHEMAS,
     IDENTITY,
     PROFILE,
     CourseSyncError,
+    check_base_release,
     history_receipt,
     resolve_teachers,
     validate_release,
@@ -51,7 +52,8 @@ def _protect_history(database):
         )
         try:
             with connection.cursor() as cursor:
-                cursor.execute(f"LOCK TABLE {tables} IN SHARE MODE NOWAIT")
+                # Exclude in-flight SELECT FOR UPDATE as well as inserts. Plain reads stay available.
+                cursor.execute(f"LOCK TABLE {tables} IN EXCLUSIVE MODE NOWAIT")
         except OperationalError as error:
             cause = error.__cause__
             if getattr(cause, "sqlstate", None) != "55P03" and getattr(cause, "pgcode", None) != "55P03":
@@ -103,7 +105,59 @@ def _review_evidence(course, row, database):
     }
 
 
+def offering_digest(course, people):
+    """Guard the original catalog and instructor identities, independent of local UUIDs."""
+    return content_hash({
+        **{f.name: getattr(course, f.name) for f in fields(CourseMetadata)},
+        "initial": [course.term_year, course.term_semester], "terms": course.terms, "people": people,
+    })
+
+
+def _consolidations(pairs, by_identity, owners, database):
+    """Retain every old UUID and link. Only join verified, disjoint, unused offerings."""
+    if not pairs:
+        return []
+    referenced = set(Course.all_objects.using(database).exclude(merged_into=None)
+                     .values_list("merged_into_id", flat=True))
+    jobs = []
+    for pair in pairs:
+        row = pair["duplicate"]
+        code = row["subject_code"]
+        courses = []
+        for side, people in (("duplicate", row["before"]), ("retain", pair["retain"])):
+            keys = tuple(sorted(content_hash(person)[:16] for person in people))
+            matches = by_identity[code, keys]
+            if len(matches) != 1 or any(owners[tuple(t)] != 1 for t in people):
+                raise CourseSyncError(f"{code}: ambiguous {side} offering.")
+            course, actual = matches[0]
+            if (actual != sorted(people) or course.title != row["title"]
+                    or offering_digest(course, actual) != pair[f"{side}_sha256"]):
+                raise CourseSyncError(f"{code}: {side} catalog or instructor identity changed.")
+            if (_has_activity(course) or course.pk in referenced or course.curriculum
+                    or course.syllabus_url or course.course_homepage_url):
+                raise CourseSyncError(f"{code}: {side} offering has activity or protected content.")
+            initial = {"year": course.term_year, "semester": course.term_semester}
+            if not isinstance(course.terms, list) or initial not in course.terms:
+                raise CourseSyncError(f"{code}: missing original term.")
+            courses.append(course)
+        old, keep = courses
+        terms = keep.terms + old.terms
+        if (not _term_guard(old, row) or old.pk == keep.pk
+                or old.level != keep.level or old.credits != keep.credits
+                or len({content_hash(term) for term in terms}) != len(terms)):
+            raise CourseSyncError(f"{code}: incompatible offerings or overlapping terms.")
+        jobs.append({
+            "alias": str(old.pk), "target": str(keep.pk), "before": keep.terms,
+            "after": terms, "review": pair,
+        })
+    return jobs
+
+
 def _build_plan(document, sha, database, approve_active):
+    check_base_release(document, database)
+    pairs = document.get("consolidations", [])
+    codes = {r["subject_code"] for r in document["history"]}
+    codes.update(pair["duplicate"]["subject_code"] for pair in pairs)
     teachers = document["teachers"]
     targets = resolve_teachers(teachers, database)
     owners = Counter(
@@ -116,7 +170,7 @@ def _build_plan(document, sha, database, approve_active):
             has_review=Exists(CourseReview.objects.filter(course_id=OuterRef("pk"))),
             has_vote=Exists(CourseVote.objects.filter(course_id=OuterRef("pk"))),
         )
-        .filter(code__in={r["subject_code"] for r in document["history"]})
+        .filter(code__in=codes)
         .prefetch_related("teachers")
         .order_by("pk")
     )
@@ -185,6 +239,15 @@ def _build_plan(document, sha, database, approve_active):
         "counts": {"course_updated": len(changes), "teacher_created": len(create),
                    "skipped": len(skipped), "already_correct": len(correct)},
     }
+    if pairs:
+        if skipped:
+            raise CourseSyncError(f"Resolve all base history differences before consolidation: {skipped}")
+        jobs = _consolidations(pairs, by_identity, owners, database)
+        payload["consolidations"] = jobs
+        payload["counts"].update(
+            courses_consolidated=len(jobs),
+            terms_transferred=sum(len(job["after"]) - len(job["before"]) for job in jobs),
+        )
     if approve_active:
         approved = [change for change in changes if "activity" in change]
         if {c["course_id"] for c in approved} != approve_active:
@@ -235,6 +298,18 @@ def _write(plan, run, database):
         raise CourseSyncError("Historical teacher links changed while applying the plan.")
     links.filter(pk__in=removed).delete()
     links.bulk_create(additions, batch_size=500)
+    for job in payload.get("consolidations", []):
+        for pk, field, before, after in (
+            (job["alias"], "merged_into_id", None, job["target"]),
+            (job["target"], "terms", job["before"], job["after"]),
+        ):
+            prior, values = {field: before}, {field: after}
+            if Course.objects.using(database).filter(pk=pk, **prior).update(**values) != 1:
+                raise CourseSyncError(f"Offering {pk} changed during consolidation.")
+            ledger.append(CatalogSyncChange(
+                run=run, model_label="courses.course", object_id=pk,
+                before=prior, after=values, evidence={"consolidation": job["review"]},
+            ))
     if "teacher_ratings" in payload:
         for key, delta in payload["teacher_ratings"].items():
             pk = created.get(key, key)
@@ -252,7 +327,7 @@ def _write(plan, run, database):
 def repair_history(source, expected_sha256, *, database="default", reviewed=None, approve_active=()):
     ensure_catalog_ready(database)
     _, sha, document = read_course_file(source, expected_sha256)
-    if not isinstance(document, dict) or document.get("schema") != HISTORY_SCHEMA:
+    if not isinstance(document, dict) or document.get("schema") not in HISTORY_SCHEMAS:
         raise CourseSyncError("Expected a reviewed course release with historical corrections.")
     validate_release(document, {f.name for f in fields(CourseMetadata)})
     approved = set(map(str, approve_active))

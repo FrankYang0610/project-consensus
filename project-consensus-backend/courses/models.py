@@ -8,6 +8,13 @@ from django.db.models import Avg, BooleanField, Count, Case, Exists, When, Value
 from django.utils import timezone
 
 
+class CourseCatalog(models.Manager):
+    """An archived UUID is a link to a course, never a second teaching group."""
+
+    def get_queryset(self):
+        return super().get_queryset().filter(merged_into_id__isnull=True)
+
+
 class Course(models.Model):
     """Course basic info + aggregated rating.
 
@@ -50,6 +57,23 @@ class Course(models.Model):
         HIGH = "high", "high"
 
     course_id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    merged_into = models.ForeignKey(
+        "self", null=True, editable=False, on_delete=models.PROTECT, related_name="old_offerings",
+    )
+    objects = CourseCatalog()
+    all_objects = models.Manager()
+
+    @classmethod
+    def canonical_id(cls, course_id):
+        """Resolve an old link in the same SQL statement as the read."""
+        from django.db.models.functions import Coalesce
+
+        return models.Subquery(
+            cls.all_objects.filter(pk=course_id).values(
+                target=Coalesce("merged_into_id", "pk", output_field=models.UUIDField())
+            )
+        )
+
     subject_code = models.CharField(max_length=64)
     title = models.CharField(max_length=200)
 
@@ -104,6 +128,9 @@ class Course(models.Model):
     curriculum = models.JSONField(default=list, blank=True, help_text="List of curriculum colleges with majors and semesters")
 
     class Meta:
+        constraints = [
+            models.CheckConstraint(condition=~Q(merged_into_id=F("course_id")), name="course_not_own_alias"),
+        ]
         indexes = [
             models.Index(
                 fields=["-last_updated"],

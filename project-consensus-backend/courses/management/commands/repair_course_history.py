@@ -59,6 +59,11 @@ class Command(BaseCommand):
                 f"new teachers {counts['teacher_created']} | already correct {counts['already_correct']} | "
                 f"skipped {counts['skipped']}"
             )
+            if counts.get("courses_consolidated"):
+                self.stdout.write(
+                    f"Retained old links: {counts['courses_consolidated']} | "
+                    f"additional terms: {counts['terms_transferred']}"
+                )
             if counts.get("active_courses"):
                 self.stdout.write(
                     f"Approved courses with reviews: {counts['active_courses']} | "

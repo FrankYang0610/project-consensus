@@ -31,7 +31,7 @@ class TeacherViewSet(viewsets.ReadOnlyModelViewSet):
     - GET /api/teachers/{id}/courses/  (courses taught by this teacher)
     """
 
-    queryset = Teacher.objects.all().order_by("name")
+    queryset = Teacher.objects.with_roster_source().order_by("name")
     serializer_class = TeacherSerializer
     permission_classes = [permissions.AllowAny]
     pagination_class = TeacherPagination

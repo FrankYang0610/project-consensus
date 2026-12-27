@@ -767,6 +767,9 @@
     "approximateCountNote": "Fuzzy search shows a conservative lower-bound total; there may be more results."
   },
   "teacher": {
+    "unlisted": "No instructor was listed for this offering.",
+    "rosterOnly": "Timetable only · Identity unconfirmed",
+    "rosterNote": "This name comes from the class timetable. We have not linked it to a staff profile. The department shown is the course provider.",
     "about": "About",
     "contact": "Contact",
     "email": "Email",

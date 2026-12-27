@@ -91,7 +91,9 @@ export default function TeacherDetailPage() {
                     <div className="text-sm text-muted-foreground mt-1">
                       {[teacher.title, teacher.department].filter(Boolean).join(' · ')}
                     </div>
-                    {/* External homepage link removed; navigate via internal UUID profile */}
+                    {teacher.rosterOnly && (
+                      <p className="mt-2 max-w-prose text-sm text-muted-foreground">{t("teacher.rosterNote")}</p>
+                    )}
                   </div>
                   <div className="sm:ml-auto grid grid-cols-3 gap-4 w-full sm:w-auto">
                     <div className="text-center">

@@ -126,14 +126,17 @@ python manage.py showmigrations teachers courses core --database default
 python manage.py migrate --plan --database default
 ```
 
-该基线含 47 条迁移记录。要求 `teachers.0002_import_teachers_from_database` 和 `courses.0002_import_courses_from_database` 已应用。以下白名单适用于该基线升级到当前代码。新增的 `courses.0003_allow_level_zero` 只登记等级选项，原教师验收记录中的迁移总数比当前少一条。发现额外迁移、缺失历史、重复身份或数据库指向不符时停止。
+该基线含 47 条迁移记录。要求 `teachers.0002_import_teachers_from_database` 和 `courses.0002_import_courses_from_database` 已应用。以下白名单适用于该基线升级到当前代码。`courses.0003_allow_level_zero` 登记等级选项，`courses.0004_course_offering_aliases` 新增旧课程指向有效课程的可空引用。发现额外迁移、缺失历史、重复身份或数据库指向不符时停止。
+
+课程演练应恢复已核准的旧库快照，或恢复已核对完的 R2 快照。原始变体文件与旧部署的合并文件具有不同的分组。旧课程导入还会对同名候选取前 50 条并按评分选择教师，未固定候选顺序。空库跑完 `0002` 只能验证初始化链，不能保证得到同一批历史教师身份。若 R2 预览报告缺人或冲突，保留诊断，切换到已验证基线，不手工补人或放宽身份条件。
 
 ```bash
 python manage.py catalog_preflight --database default --json \
   --allow-pending core.0002_catalog_sync \
   --allow-pending core.0003_catalog_database_identity \
   --allow-pending teachers.0003_incremental_teacher_sources \
-  --allow-pending courses.0003_allow_level_zero
+  --allow-pending courses.0003_allow_level_zero \
+  --allow-pending courses.0004_course_offering_aliases
 python manage.py migrate --noinput --database default
 python manage.py migrate --check --database default
 python manage.py catalog_preflight --database default --json

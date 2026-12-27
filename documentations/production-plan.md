@@ -52,14 +52,15 @@ python -B manage.py showmigrations teachers courses core --database default
 python -B manage.py migrate --plan --database default
 ```
 
-两个历史 `0002` 应已应用。若有未记录的旧导入、意外空库、重复课程身份或未知变更，暂停排查。不要回退、重导、使用 `--fake` 或临时生成迁移。使用候选代码对同一目标预检。从教师更新前的旧库首次升级到当前代码，预期如下四项。已完成教师更新的库只应剩下 `courses.0003_allow_level_zero` 或没有待执行迁移。只批准实际未执行且已经核对的项目。
+两个历史 `0002` 应已应用。若有未记录的旧导入、意外空库、重复课程身份或未知变更，暂停排查。不要回退、重导、使用 `--fake` 或临时生成迁移。使用候选代码对同一目标预检。下方列出从教师更新前的旧库开始可能需要的五项。只批准实际未执行且已经核对的项目。已完成 R2 的库只应剩下 `courses.0004_course_offering_aliases` 或没有待执行迁移。
 
 ```bash
 python -B manage.py catalog_preflight --json \
   --allow-pending core.0002_catalog_sync \
   --allow-pending core.0003_catalog_database_identity \
   --allow-pending teachers.0003_incremental_teacher_sources \
-  --allow-pending courses.0003_allow_level_zero
+  --allow-pending courses.0003_allow_level_zero \
+  --allow-pending courses.0004_course_offering_aliases
 ```
 
 ## 4. 备份与执行窗口
@@ -69,6 +70,12 @@ python -B manage.py catalog_preflight --json \
 ## 5. 合并与 Railway 发布
 
 核对[安全更新](security-update.md)、登录和 CSRF、邮件、上传、缓存、Worker、HTTPS 及 `check --deploy`，确认 `DEBUG=false`、`SEED_DEMO_DATA=false`，再批准合入 `prod`。由单个发布任务执行 `python -B manage.py migrate --noinput --database default`，已配置 Pre-deploy 时勿重复执行。确认 Web 与 Worker 版本、`migrate --check` 和 `catalog_preflight --json` 均正确。
+
+### 从已完成的 R2 向前更新课程
+
+核对 R2 的历史修正和六个学期回执，确认所有运行均已提交、缓存处理成功、历史修正没有跳过。结构迁移只增加可空的课程引用和约束。等 Web 与 Worker 都支持旧链接后，按[课程补充包步骤](../project-consensus-backend/courses/README.md#r3-supplement)单独执行历史修正和三个学期更新。无需重新执行教师更新、R2 或初始化。
+
+核对旧链接跳转、有效课程数与保存的课程 UUID 总数。若任一端出现评价、投票、摘要、培养计划或受保护链接，停止该批，重新审核。补充包写入后应保持能识别旧链接的读取版本，回退到更早代码会再次显示重复课程。
 
 ### 单独执行教师更新
 

@@ -29,6 +29,21 @@ DOC = "documentations/production-plan.md"
 
 
 class CourseHistoryReleaseTest(unittest.TestCase):
+    def test_supplement_requires_base_and_consolidation_inventory(self):
+        header = (b'{"schema":"course-update-v3","teachers":{},"terms":{"20261":{"subjects":[{}]}},'
+                  b'"history":[{}]')
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git(repo, "init", "-q")
+            for extra in (b'', b',"base":{}', b',"consolidations":[{}]'):
+                put(repo, FILE, header + extra + b'}')
+                git(repo, "add", FILE)
+                with self.assertRaisesRegex(ValueError, "Unsupported or empty"):
+                    deploy.pinned_releases(repo, repo, git(repo, "write-tree"))
+            put(repo, FILE, header + b',"base":{"sha256":"' + b'a' * 64 + b'"},"consolidations":[{}]}')
+            git(repo, "add", FILE)
+            self.assertIn(OUTPUT, deploy.pinned_releases(repo, repo, git(repo, "write-tree")))
+
     def test_history_must_be_present_and_nonempty(self):
         header = b'{"schema":"course-update-v2","teachers":{},"terms":{"20261":{"subjects":[{}]}}'
         with tempfile.TemporaryDirectory() as tmp:

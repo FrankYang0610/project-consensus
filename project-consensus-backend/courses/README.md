@@ -268,7 +268,7 @@ About `level`:
 ## Incremental Course Synchronization
 
 After the [teacher update](../../documentations/production-plan.md), review and apply
-`repair_course_history` for v2, then run `sync_courses` manually for each term.
+`repair_course_history` for v2 or v3, then run `sync_courses` manually for each selected term.
 Keep the original initialization files and applied migrations. The public database
 gitlink pins the reviewed release. The deployment helper copies ordinary JSON
 from `database/releases/` and leaves the crawler archive in the private data repository.
@@ -276,7 +276,7 @@ Never run imports at build time, worker startup or as a migration.
 
 ### Release contract
 
-- The v1 and v2 course releases carry source digests, reviewed instructor identities and
+- All course releases carry source digests, reviewed instructor identities and
   one section per term. Each subject has metadata, the number of raw variants and
   separate teacher sets. An empty set is valid for a class with no named instructor.
   A deferred entry with zero variants covers only some teacher sets of a subject.
@@ -286,6 +286,8 @@ Never run imports at build time, worker startup or as a migration.
 - Resolve every existing instructor against the target directory before the first
   write. Only explicit directory or roster additions for the current operation can be
   created. Roster-only records use the offering unit and leave contact details blank.
+  The directory and embedded instructors expose `rosterOnly` for a timetable creation
+  without a subsequent directory binding. Missing contact details alone prove nothing.
   A creation receipt allows later terms to reuse the teacher. Investigate any change
   to names, identifiers, duplicate owners or course anchors before retrying.
 - Course identity is the normalized subject code and the **entire unordered set of
@@ -299,17 +301,19 @@ Never run imports at build time, worker startup or as a migration.
 ### Upgrade the application
 
 For an existing database with the two legacy imports and the teacher update already
-applied, the only new migration is `courses.0003_allow_level_zero`. It registers the
+applied, `courses.0003_allow_level_zero` registers the
 official level `0` for transfer credits in Django forms. The PostgreSQL migration
 has no table or data changes. Level filters group these entries under Other.
 They remain visible as catalog references. Review and vote writes return HTTP 400.
-Inspect the plan and stop on unrelated pending migrations. If this migration is
-already applied, check the release version before starting term imports.
+`courses.0004_course_offering_aliases` adds a nullable, protected reference to the
+active offering and a check against self-links. It makes no catalog edits.
+An R2 database should need only 0004. Approve only the actual reviewed plan.
 
 ```bash
 python manage.py migrate --plan --database default
-python manage.py catalog_preflight --allow-pending courses.0003_allow_level_zero --json
+python manage.py catalog_preflight --allow-pending courses.0004_course_offering_aliases --json
 python manage.py migrate --noinput --database default
+python manage.py migrate --check --database default
 ```
 
 ### Capture a local baseline before any course changes
@@ -324,14 +328,15 @@ verify=(--stage courses --database default --api-base http://127.0.0.1:8000/api 
 python manage.py catalog_verify "${verify[@]}" --snapshot-out "$verify_work/before.json"
 ```
 
-### Review historical corrections once for a v2 release
+### Review historical corrections once per release
 
 Use a verified backup, the independently approved file digest and a stable
 `CATALOG_TARGET_REALM` unique to this database. Run in Bash from the backend.
 The v1 format has no historical repair step. For a first Fall 2026 import use
 the complete `-r2.json` file for history and every term. Earlier files remain
 available for audit. Do not apply both versions. If an earlier version has
-already run on this target, reconcile its ledger before proceeding.
+already run on this target, reconcile its ledger before proceeding. After successful
+R2 import, use the [R3 supplement](#r3-supplement) separately.
 
 ```bash
 umask 077
@@ -396,9 +401,43 @@ subsequent edits. A failed cache callback blocks term sync until resolved.
 Correct links later with a separately reviewed forward change. Never replay
 the original seed or change migration records to resolve a mismatch.
 
+### R3 supplement
+
+This is a delta against a completed R2 history run without skips and all six
+completed R2 terms on **this** database. Use a fresh target backup and verify that
+Web and Worker both understand aliases before applying it. An older build would
+show the archived rows. For a code rollback after the data change, keep the
+alias-aware reader or prepare a reviewed forward correction first.
+
+Follow the same preview and apply commands above and below, substituting
+`database/releases/polyu-course-updates-2026-fall-r3.json` and **its own**
+approved digest in both steps. Use a fresh working directory and no R2 approval
+flags. Inspect the original and proposed instructor sets, aliases, retained
+UUIDs and term lists. A difference or any skip blocks the whole history step.
+Where a later timetable replaces a role, `seed_staff` preserves the original label.
+
+Only the reviewed duplicate pairs can be consolidated. Both sides must be free of
+user activity, summaries, curriculum and links. Neither side can be a prior alias
+or destination. The history step transfers disjoint terms onto one active course.
+The old row and instructor links remain available via `Course.all_objects`.
+The public list uses active offerings. Old detail URLs return the active
+`courseId`. Review and vote writes resolve the same ID. Never delete either row.
+
+| Section | Selected raw variants | Scope |
+|---|---:|---|
+| 20251 | 1 | One missed offering |
+| 20253 | 5 | Two returning instructor groups |
+| 20261 | 17 | Seven additional instructor groups |
+
+Use these counts only with this supplement. Run the history step once, then the
+three sections in order. Check zero writes on replay. For local SQL and HTTP
+reconciliation provide all four run IDs to `catalog_verify` with the pre-R3
+snapshot. Check the number of active courses separately from stored UUIDs and
+confirm that each old URL returns the intended teacher set and accumulated terms.
+
 ### Run one term at a time
 
-The Fall 2026 package includes older gaps. Process these six sections in order.
+The base Fall 2026 R2 package includes older gaps. Process these six sections in order.
 Counts refer to source variants before grouping, including unchanged and deferred rows.
 
 | Term | Calendar semester | Expected records |
@@ -411,7 +450,7 @@ Counts refer to source variants before grouping, including unchanged and deferre
 | 20261 | Fall 2026 | 7703 |
 
 Use the same file, SHA-256 and target realm. Create a fresh private directory
-for every term preview. For v2, the completed history run must precede this step.
+for every term preview. For v2 and v3, the completed history run must precede this step.
 
 ```bash
 umask 077

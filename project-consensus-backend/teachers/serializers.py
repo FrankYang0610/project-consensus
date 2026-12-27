@@ -12,6 +12,7 @@ class TeacherSerializer(serializers.ModelSerializer):
     id = serializers.UUIDField(read_only=True)
     avatarUrl = serializers.SerializerMethodField()
     name = serializers.CharField(read_only=True)
+    rosterOnly = serializers.BooleanField(source="roster_only", read_only=True)
     title = serializers.CharField(read_only=True)
     department = serializers.CharField(read_only=True)
     email = serializers.EmailField(read_only=True)
@@ -40,7 +41,7 @@ class TeacherSerializer(serializers.ModelSerializer):
     class Meta:
         model = Teacher
         fields = [
-            "id", "name", "title", "department", "avatarUrl",
+            "id", "name", "title", "department", "avatarUrl", "rosterOnly",
             "email", "phone", "office", "officeHours", "websiteName",
             "websiteUrl", "profileUrl", "scholarsHubUrl", "biography",
             "researchInterests", "academicAndProfessionalExperience",

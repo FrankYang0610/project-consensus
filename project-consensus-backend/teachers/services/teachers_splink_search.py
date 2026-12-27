@@ -196,11 +196,11 @@ def _page(ranked, start, end, ordering):
         return []
     if ordering:
         scores = {pk: score for pk, score, _ in ranked}
-        matches = Teacher.objects.filter(pk__in=scores).order_by(*ordering, "id")[start:min(end, len(ranked))]
+        matches = Teacher.objects.with_roster_source().filter(pk__in=scores).order_by(*ordering, "id")[start:min(end, len(ranked))]
         return [(teacher, float(scores[teacher.pk])) for teacher in matches]
 
     selected = ranked[start:end]
-    teachers = Teacher.objects.in_bulk([pk for pk, _, _ in selected])
+    teachers = Teacher.objects.with_roster_source().in_bulk([pk for pk, _, _ in selected])
     return [(teachers[pk], float(score)) for pk, score, _ in selected if pk in teachers]
 
 

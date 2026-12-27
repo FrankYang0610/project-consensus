@@ -3,6 +3,7 @@ from __future__ import annotations
 from django.db.models import Q, QuerySet
 from rest_framework import serializers
 
+from courses.models import Course
 from .course_queries import NUMBERED_LEVELS
 
 
@@ -94,7 +95,8 @@ class CourseReviewFilter:
     def apply(self, qs: QuerySet) -> QuerySet:
         course_uuid = self._get("courseId")
         if course_uuid:
-            qs = qs.filter(course_id=serializers.UUIDField().run_validation(course_uuid))
+            pk = serializers.UUIDField().run_validation(course_uuid)
+            qs = qs.filter(course_id=Course.canonical_id(pk))
 
         if serializers.BooleanField().run_validation(self.params.get("mine", False)):
             qs = qs.filter(author_id=getattr(self.user, "pk", None))
