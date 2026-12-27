@@ -267,8 +267,9 @@ About `level`:
 
 ## Incremental Course Synchronization
 
-After the [teacher update](../../documentations/production-plan.md), review and apply
-`repair_course_history` for v2 or v3, then run `sync_courses` manually for each selected term.
+Follow the [release order](../../documentations/production-plan.md) for the target database.
+Use `repair_course_history` only for v2 or v3, then run `sync_courses` manually for each
+selected term. For [Spring 2027](#spring-2027), use the term command alone.
 Keep the original initialization files and applied migrations. The public database
 gitlink pins the reviewed release. The deployment helper copies ordinary JSON
 from `database/releases/` and leaves the crawler archive in the private data repository.
@@ -297,6 +298,13 @@ Never run imports at build time, worker startup or as a migration.
   details. Reviews, ratings, curriculum and historical courses remain intact.
 - The original raw-list reader remains available for comparison. Its fuzzy or
   ambiguous staff matches block application. Use the reviewed release for this batch.
+  A comma can join a surname and given name or separate two complete names.
+  Check the split against the original cells and the directory before assigning IDs.
+  Within a timetable group, each LEC, SEM or LTL lead set gets that group's
+  assistants. Use the group's listed staff when it has no lead. Group numbers
+  guide this step only. They never enter course identity. If no class carries
+  a group number, the legacy single-pool rule applies. Resolve mixed or
+  unassigned staff before approving a release.
 
 ### Upgrade the application
 
@@ -435,6 +443,29 @@ reconciliation provide all four run IDs to `catalog_verify` with the pre-R3
 snapshot. Check the number of active courses separately from stored UUIDs and
 confirm that each old URL returns the intended teacher set and accumulated terms.
 
+### Spring 2027
+
+Start from completed R2, then the R3 supplement and the Spring 2027 **teacher**
+update, in that order. Verify their ledger and cache results. A department
+change can affect the identity used to look up an existing teacher. If lookup
+fails, reconcile the missing step before retrying. Never create a substitute.
+
+This v1 release covers one term only. Use its independently verified file digest
+for `COURSE_SHA256`. From Bash in the backend, set these inputs and follow
+[the term steps](#run-one-term-at-a-time).
+
+```bash
+COURSE_RELEASE=polyu-course-updates-2027-spring.json
+COURSE_TERM=20262
+COURSE_ROWS=6839
+```
+
+For a local rehearsal, [capture a new baseline](#capture-a-local-baseline-before-any-course-changes)
+after the teacher update. Compare the applied course run alone with that baseline.
+Confirm the new term occurs exactly once per approved offering, including returning
+ones. Check the original scalar term, links, review terms, votes and scores.
+An unresolved staff label cannot turn a deferred group into an instructor-free class.
+
 ### Run one term at a time
 
 The base Fall 2026 R2 package includes older gaps. Process these six sections in order.
@@ -449,17 +480,19 @@ Counts refer to source variants before grouping, including unchanged and deferre
 | 20253 | Summer 2026 | 1042 |
 | 20261 | Fall 2026 | 7703 |
 
-Use the same file, SHA-256 and target realm. Create a fresh private directory
-for every term preview. For v2 and v3, the completed history run must precede this step.
+Set `COURSE_RELEASE` to the approved filename, `COURSE_TERM` to the portal term
+and `COURSE_ROWS` to its raw count. For example, the first R2 section uses
+`polyu-course-updates-2026-fall-r2.json`, `20242` and `6958`.
+Keep the target realm fixed. For v2 and v3, the completed history run must precede this step.
 
 ```bash
 umask 077
 python manage.py migrate --check --database default
 python manage.py catalog_preflight --database default --json
-source_file=database/releases/polyu-course-updates-2026-fall-r2.json
+source_file="database/releases/${COURSE_RELEASE:?}"
 work=$(mktemp -d)
-args=(--database default --term 20242 --source "$source_file"
-      --expected-sha256 "${COURSE_SHA256:?}" --expected-records 6958 --json)
+args=(--database default --term "${COURSE_TERM:?}" --source "$source_file"
+      --expected-sha256 "${COURSE_SHA256:?}" --expected-records "${COURSE_ROWS:?}" --json)
 python manage.py sync_courses "${args[@]}" --dry-run --plan-out "$work/plan.json" > "$work/preview.json"
 ```
 
@@ -484,8 +517,16 @@ or reset the whole database to undo a catalog change.
 
 ### Check the local rehearsal against the saved baseline
 
-After the six terms, pass the actual applied run IDs in order. Include the
-history run for v2. Omit no-op previews. A changed instructor set on an old
+Pass only the applied run IDs since the snapshot. For Spring 2027, set
+`spring_run` to the `run_id` in the course result and run
+
+```bash
+python manage.py catalog_verify "${verify[@]}" --baseline "$verify_work/before.json" \
+  --run "${spring_run:?}"
+```
+
+For the full R2 rehearsal, include the history run and all six term runs in
+order. Omit no-op previews. A changed instructor set on an old
 course must match the original snapshot, reviewed history plan and ledger.
 
 ```bash

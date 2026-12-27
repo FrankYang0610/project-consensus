@@ -46,6 +46,103 @@ class TemporarySourceMixin:
 
 class CourseSourceTests(TemporarySourceMixin, SimpleTestCase):
 
+    def test_commas_separate_full_names_and_keep_surname_given_pairs(self) -> None:
+        cases = [
+            ("WONG Ada, WONG Ray", ("WONG Ada", "WONG Ray")),
+            ("Alex Li, LEE, Sam, MA, Joy, Kim Ho", ("Alex Li", "LEE Sam", "MA Joy", "Kim Ho")),
+            ("DE SILVA, Anna M, M C Lee", ("DE SILVA Anna M", "M C Lee")),
+            ("A LEE, LO, Jo, Ben Ho", ("A LEE", "LO Jo", "Ben Ho")),
+            ("Kim Man Ng, James, MA, Ann", ("Kim Man Ng James", "MA Ann")),
+            ("Amy Wu, Li, Cara, Zoey Ho", ("Amy Wu", "Li Cara", "Zoey Ho")),
+            ("TA1, CHAN, Sam", ("TA1", "CHAN Sam")),
+            ("TA1, CHAN, Siu Man, WU, Ray", ("TA1", "CHAN Siu Man", "WU Ray")),
+            ("CHAN, K, Ada Ho", ("CHAN K", "Ada Ho")),
+            ("Class cancelled, LEE, May, N/A", ("LEE May",)),
+        ]
+        for cell, expected in cases:
+            with self.subTest(cell=cell):
+                (record,) = self.load_records([make_course_record(staff=[cell])]).records
+                self.assertEqual(record.teacher_name_sets, (expected,))
+
+    def test_comma_separated_lecturers_stay_in_their_own_classes(self) -> None:
+        row = make_course_record(teacher_sets=[["Ray Ko, Eva Li"], ["TAN, May"]])
+        row["details"]["teaching_staff_all"].append("Wu Ben, LAM, Wai")
+        (record,) = self.load_records([row]).records
+        self.assertEqual(
+            record.teacher_name_sets,
+            (("Eva Li", "LAM Wai", "Ray Ko", "Wu Ben"), ("LAM Wai", "TAN May", "Wu Ben")),
+        )
+
+    def test_assistants_follow_their_group_even_for_the_same_lecturer(self) -> None:
+        row = make_course_record(teacher_sets=[["A Ko"], ["B Lee"], ["A Ko"]])
+        details = row["details"]
+        for section, code in zip(details["teaching_staff_classes"], ("1", "1", "2")):
+            section["group_code"] = code
+        details["teaching_staff_classes"][2]["staff"] = ["A Ko", "D Ho"]
+        details["teaching_staff_groups"] = [
+            {"group_code": "1", "staff": ["A Ko", "B Lee", "C Chan"]},
+            {"group_code": "2", "staff": ["A Ko", "D Ho"]},
+        ]
+        details["teaching_staff_all"].extend(["C Chan", "D Ho"])
+        (record,) = self.load_records([row]).records
+        self.assertEqual(
+            record.teacher_name_sets, (("A Ko", "C Chan"), ("B Lee", "C Chan"), ("A Ko", "D Ho"))
+        )
+
+    def test_lab_only_groups_do_not_become_one_joint_course(self) -> None:
+        row = make_course_record(teacher_sets=[["A Ko"], ["B Lee"], ["A Ko"]])
+        for index, section in enumerate(row["details"]["teaching_staff_classes"]):
+            section.update(group_code=str(index), main_type="NONE", main_staff=[])
+        (record,) = self.load_records([row]).records
+        self.assertEqual(record.teacher_name_sets, (("A Ko",), ("B Lee",)))
+
+    def test_ungrouped_summary_does_not_create_an_extra_class(self) -> None:
+        row = make_course_record(teacher_sets=[["A Ko"], ["B Lee"]])
+        details = row["details"]
+        for index, section in enumerate(details["teaching_staff_classes"]):
+            section["group_code"] = str(index)
+        details["teaching_staff_groups"] = [{"staff": ["A Ko", "B Lee"]}]
+        (record,) = self.load_records([row]).records
+        self.assertEqual(record.teacher_name_sets, (("A Ko",), ("B Lee",)))
+
+    def test_short_category_codes_match_existing_course_filters(self) -> None:
+        row = make_course_record()
+        cases = [
+            (["UG-CAR-M", "CAR-CSR", "CAR-CHI-READ", "CAR-CHI-WRITE"], "CAR-M+CR/CW+CSR"),
+            (["UG-CAR-A", "CAR-ENGL-READ", "CAR-ENGL-WRITE"], "CAR-A+ER/EW"),
+            (["UG-LCR-CHI", "UG-LCR-ENGL", "RPG-ENGL"], "Ug CLC+Ug ELC+RPG-ENGL"),
+        ]
+        for categories, expected in cases:
+            with self.subTest(categories=categories):
+                row["categories"] = categories
+                (record,) = self.load_records([row]).records
+                self.assertEqual(record.metadata.course_category, expected)
+
+    def test_unplaced_assistant_is_not_assigned_to_every_group(self) -> None:
+        row = make_course_record(teacher_sets=[["A Ko"], ["B Lee"]])
+        for index, section in enumerate(row["details"]["teaching_staff_classes"]):
+            section["group_code"] = str(index)
+        row["details"]["teaching_staff_all"].append("Extra Tutor")
+        with self.assertRaisesRegex(CourseSyncError, "specific teaching group"):
+            self.load_records([row])
+
+    def test_invalid_group_codes_cannot_change_the_roster(self) -> None:
+        row = make_course_record(teacher_sets=[["A Ko"], ["B Lee"]])
+        sections = row["details"]["teaching_staff_classes"]
+        sections[0]["group_code"] = "1"
+        for invalid in (["2"], False, {}):
+            sections[1]["group_code"] = invalid
+            with self.subTest(code=invalid), self.assertRaisesRegex(CourseSyncError, "group_code"):
+                self.load_records([row])
+
+    def test_ungrouped_class_cannot_become_a_separate_offering(self) -> None:
+        row = make_course_record(teacher_sets=[["A Ko"], ["B Lee"], ["C Ho"]])
+        sections = row["details"]["teaching_staff_classes"]
+        sections[0]["group_code"] = "1"
+        sections[1]["group_code"] = "2"
+        with self.assertRaisesRegex(CourseSyncError, "group_code"):
+            self.load_records([row])
+
     def test_roster_placeholders_and_mixed_name_formats(self) -> None:
         row = make_course_record(
             teacher_sets=[["N/A, CHAN, Ben"], ["Henry HO, LEE, May"], ["Unknown"]],
@@ -575,13 +672,29 @@ class CourseSynchronizationTests(TemporarySourceMixin, TestCase):
         )
         self.assertEqual(plan.counts["teacher_ambiguous"], 1)
 
+    def test_two_complete_names_are_not_resolved_to_a_combined_legacy_profile(self) -> None:
+        first = Teacher.objects.create(name="Zephyr Rao")
+        second = Teacher.objects.create(name="Jasper Silva")
+        Teacher.objects.create(name="Zephyr Rao Jasper Silva")
+        source = self.load_records([make_course_record(staff=["Zephyr Rao, Jasper Silva"])])
+
+        plan = build_sync_plan(source)
+
+        self.assertEqual(plan.counts["teacher_exact"], 2)
+        self.assertEqual(plan.counts["teacher_created"], 0)
+        self.assertEqual(
+            plan.operations[0].teacher_keys,
+            tuple(sorted([f"existing:{first.pk}", f"existing:{second.pk}"])),
+        )
+
     def test_reordered_name_is_reported_as_fuzzy_without_creating_teacher(self) -> None:
         teacher = Teacher.objects.create(name="Zephyr Fuzzy Lecturer 91ad")
         source = self.load_records(
             [
                 make_course_record(
                     subject_code="ZZSYNC9271",
-                    staff=("Lecturer 91ad, Zephyr Fuzzy",),
+                    # The timetable uses capitals to mark a multi-word surname.
+                    staff=("LECTURER 91AD, Zephyr Fuzzy",),
                 )
             ]
         )

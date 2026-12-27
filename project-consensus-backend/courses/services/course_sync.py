@@ -384,22 +384,38 @@ def _is_ignored_staff_text(value: str) -> bool:
     return "class canceled" in normalized or "class cancelled" in normalized
 
 
+def _comma_continues_name(first: str, remaining: list[str]) -> bool:
+    """The timetable mixes 'SURNAME, Given' with already complete names."""
+    following = remaining[0]
+    if " " not in first:
+        # Keep a standalone code in "TA1, CHAN, Ben" available for review.
+        next_is_surname = (
+            len(remaining) > 1 and following.isupper() and " " not in following
+            and len(following) > 1 and not remaining[1].isupper()
+        )
+        return not (next_is_surname and (first[-1].isdigit() or " " not in remaining[1]))
+    # Compound surnames ("DE SILVA, Anna M") or a trailing English name.
+    # A full name followed by "LEE, May" starts a separate pair.
+    if following.isupper():
+        return False
+    return first.isupper() or (
+        " " not in following and (len(remaining) == 1 or remaining[1].isupper())
+    )
+
+
 def _split_staff_names(value: str) -> list[str]:
     connector = re.compile(r"\s*(?:\+|&|/|\band\b|、|＆)\s*", re.IGNORECASE)
     result: list[str] = []
     # Remove placeholders before treating a slash as a separator.
     value = re.sub(r"\bN\s*/\s*A\b", "", value, flags=re.IGNORECASE)
     for token in (part.strip() for part in connector.split(value) if part.strip()):
-        if _is_ignored_staff_text(token) or token.upper().startswith("GROUP["):
-            continue
-        if "," not in token:
-            result.append(token)
+        if token.upper().startswith("GROUP["):
             continue
         parts = [part.strip() for part in token.split(",") if part.strip()]
         parts = [p for p in parts if not _is_ignored_staff_text(p)]
         while parts:
             first = parts.pop(0)
-            if parts and (" " not in first or len(parts) % 2 == 1):
+            if parts and _comma_continues_name(first, parts):
                 first += " " + parts.pop(0)
             result.append(first)
     return result
@@ -454,39 +470,56 @@ def _extract_teacher_name_sets(record: dict[str, Any]) -> list[list[str]]:
     details = record.get("details") or {}
     classes = details.get("teaching_staff_classes")
     if isinstance(classes, list) and classes:
-        main_sets: OrderedDict[tuple[str, ...], set[str]] = OrderedDict()
-        supportive: set[str] = set()
-        for class_record in classes:
-            if not isinstance(class_record, dict):
+        # A lecturer can teach two groups with different assistants. Keep
+        # distinct main sessions within each group, then deduplicate across groups.
+        mains = defaultdict(list)
+        members = defaultdict(set)
+        support = defaultdict(set)
+        for section in classes:
+            if not isinstance(section, dict):
                 continue
-            main_type = str(class_record.get("main_type") or "").strip().upper()
-            main_staff = _collect_staff_names(class_record.get("main_staff"))
-            staff = _collect_staff_names(class_record.get("staff"))
-            if main_type in MAIN_TEACHING_TYPES and main_staff:
-                key = tuple(sorted(main_staff, key=_name_sort_key))
-                main_sets.setdefault(key, set()).update(main_staff)
+            code = (section.get("group_code") or "").strip()
+            main_type = str(section.get("main_type") or "").strip().upper()
+            lead = set(_collect_staff_names(section.get("main_staff")))
+            staff = _collect_staff_names(section.get("staff"))
+            members[code].update(staff)
+            if main_type in MAIN_TEACHING_TYPES and lead:
+                mains[code].append(lead)
+                members[code].update(lead)
             else:
-                supportive.update(staff)
+                support[code].update(staff)
 
-        all_main_names = {name for names in main_sets for name in names}
+        grouped = any(members)
+        if grouped and members.get(""):
+            raise CourseSyncError("Missing group_code on a staffed class in a grouped timetable.")
+        all_staff = _collect_staff_names(details.get("teaching_staff_all"))
         for group in details.get("teaching_staff_groups") or []:
             if isinstance(group, dict):
-                supportive.update(
-                    name
-                    for name in _collect_staff_names(group.get("staff"))
-                    if name not in all_main_names
-                )
-        supportive.update(
-            name
-            for name in _collect_staff_names(details.get("teaching_staff_all"))
-            if name not in all_main_names
-        )
-        if main_sets:
-            return _deduplicate_name_sets(
-                set(main_names) | supportive for main_names in main_sets.values()
-            )
-        if supportive:
-            return _deduplicate_name_sets([supportive])
+                code = (group.get("group_code") or "").strip() if grouped else ""
+                names = _collect_staff_names(group.get("staff"))
+                if grouped and not code:
+                    all_staff.extend(names)
+                else:
+                    members[code].update(names)
+
+        # Older exports may have no group IDs and name assistants only once.
+        known = {name.casefold() for names in members.values() for name in names}
+        unassigned = {name for name in all_staff if name.casefold() not in known}
+        if unassigned and len(members) > 1:
+            raise CourseSyncError("Cannot assign an instructor to a specific teaching group.")
+        if unassigned:
+            members[next(iter(members), "")].update(unassigned)
+
+        combinations = []
+        for code, staff in members.items():
+            if not mains[code]:
+                combinations.append(staff)
+                continue
+            lecturers = {name.casefold() for lead in mains[code] for name in lead}
+            assistants = support[code] | {name for name in staff if name.casefold() not in lecturers}
+            combinations.extend(lead | assistants for lead in mains[code])
+        if result := _deduplicate_name_sets(combinations):
+            return result
 
     groups = details.get("teaching_staff_groups")
     if isinstance(groups, list) and groups:
@@ -538,13 +571,23 @@ def _compute_course_category(record: dict[str, Any]) -> str:
             add_unique(car_codes, car_match.group(1).upper())
             return
 
+        # The portal also exports short codes for the same language requirements.
+        language = re.fullmatch(r"CAR-(ENGL|CHI)-(READ|WRITE)", token.upper())
+        if language:
+            add_unique(language_codes, language[1][0] + language[2][0])
+            return
+
         lowered = token.lower()
         if re.search(r"^\s*hd\b.*\blanguage\b.*commu\w*", lowered):
             return
-        if re.search(r"^\s*ug\b.*\bchinese\b.*\blanguage\b.*commu\w*", lowered):
+        if lowered == "ug-lcr-chi" or re.search(
+            r"^\s*ug\b.*\bchinese\b.*\blanguage\b.*commu\w*", lowered
+        ):
             add_unique(special_codes, "Ug CLC")
             return
-        if re.search(r"^\s*ug\b.*\benglish\b.*\blanguage\b.*commu\w*", lowered):
+        if lowered == "ug-lcr-engl" or re.search(
+            r"^\s*ug\b.*\benglish\b.*\blanguage\b.*commu\w*", lowered
+        ):
             add_unique(special_codes, "Ug ELC")
             return
 
@@ -561,7 +604,7 @@ def _compute_course_category(record: dict[str, Any]) -> str:
                 found_language_requirement = True
             if found_language_requirement:
                 return
-        if re.search(r"china\s*stud\w*\s*require\w*", lowered):
+        if lowered == "car-csr" or re.search(r"china\s*stud\w*\s*require\w*", lowered):
             add_unique(special_codes, "CSR")
             return
         add_unique(others, token)
@@ -656,6 +699,10 @@ def _validate_staff_records(
         if not isinstance(item, dict):
             raise CourseSyncError(
                 f"Record {record_index} {field_name}[{item_index}] must be an object."
+            )
+        if item.get("group_code") is not None and not isinstance(item["group_code"], str):
+            raise CourseSyncError(
+                f"Record {record_index} {field_name}[{item_index}].group_code must be a string."
             )
         if "main_type" in item:
             _scalar_string(
