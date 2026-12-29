@@ -173,55 +173,85 @@ struct CourseCurriculumCard: View {
 struct CourseOtherTeachersCard: View {
     let otherCourses: [OtherTeacherCourse]
     @Environment(LocalizationManager.self) private var l10n
+    @State private var isExpanded = false
 
     var body: some View {
-        LiquidSectionCard(title: l10n.t("courses.otherTeachers"), systemImage: "person.2.wave.2") {
-            VStack(spacing: 10) {
-                ForEach(otherCourses) { item in
-                    NavigationLink {
-                        CourseByIDDestinationView(courseId: item.courseId)
-                    } label: {
-                        HStack(spacing: 12) {
-                            LiquidAvatarView(
-                                urlString: item.teacherAvatarUrl,
-                                name: item.teacherName,
-                                isAnonymous: false,
-                                size: 38
-                            )
-
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(item.teacherName)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(.primary)
-                                if let co = item.coTeachers, !co.isEmpty {
-                                    Text("\(l10n.t("teachers.coTaughtWith")) \(co.map(\.name).joined(separator: ", "))")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                            }
-
-                            Spacer()
-
-                            if item.rating.reviewsCount > 0 {
-                                VStack(alignment: .trailing, spacing: 2) {
-                                    StarRatingView(rating10: item.rating.score, starSize: 9)
-                                    Text("\(item.rating.reviewsCount) \(l10n.t("courses.reviews"))")
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-
-                            Image(systemName: "chevron.right")
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
-                        }
-                        .padding(12)
-                        .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        LiquidCard {
+            VStack(alignment: .leading, spacing: isExpanded ? 14 : 0) {
+                Button {
+                    withAnimation(.snappy(duration: 0.28)) {
+                        isExpanded.toggle()
                     }
-                    .buttonStyle(.plain)
+                } label: {
+                    HStack(spacing: 8) {
+                        Label(l10n.t("courses.otherTeachers"), systemImage: "person.2.wave.2")
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+
+                        Spacer()
+
+                        LiquidPill(text: "\(otherCourses.count)", tint: .secondary)
+
+                        Image(systemName: "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if isExpanded {
+                    VStack(spacing: 10) {
+                        ForEach(otherCourses) { item in
+                            NavigationLink {
+                                CourseByIDDestinationView(courseId: item.courseId)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    LiquidAvatarView(
+                                        urlString: item.teacherAvatarUrl,
+                                        name: item.teacherName,
+                                        isAnonymous: false,
+                                        size: 38
+                                    )
+
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(item.teacherName)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(.primary)
+                                        if let co = item.coTeachers, !co.isEmpty {
+                                            Text("\(l10n.t("teachers.coTaughtWith")) \(co.map(\.name).joined(separator: ", "))")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                    }
+
+                                    Spacer()
+
+                                    if item.rating.reviewsCount > 0 {
+                                        VStack(alignment: .trailing, spacing: 2) {
+                                            StarRatingView(rating10: item.rating.score, starSize: 9)
+                                            Text("\(item.rating.reviewsCount) \(l10n.t("courses.reviews"))")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .padding(12)
+                                .concentricRowSurface()
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
+            .clipped()
         }
     }
 }
