@@ -34,7 +34,9 @@ from courses.services.course_release import (
     history_receipt,
     read_term,
     resolve_teachers,
+    term_receipt,
     unique_object,
+    verify_offerings,
 )
 from courses.services.course_stats import COURSE_STATS_CACHE_KEY
 from teachers.models import Teacher
@@ -235,6 +237,7 @@ class SyncPlan:
     catalog_state: str = ""
     reviewed: dict = field(default_factory=dict, repr=False)
     run_id: str | None = None
+    verified_run: str | None = None
 
     @property
     def counts(self) -> dict[str, int]:
@@ -260,6 +263,7 @@ class SyncPlan:
         return {
             "mode": "apply" if self.applied else "dry-run",
             "run_id": self.run_id,
+            "verified_run": self.verified_run,
             "fingerprint": self.reviewed.get("fingerprint"),
             "deferred": list(self.source.deferred),
             "history_variants": self.source.history_variants,
@@ -1227,14 +1231,15 @@ class TeacherResolver:
 class ReleaseResolver:
     """Map portable keys once; never run the raw name scorer on a release."""
 
-    def __init__(self, source: SourceBundle, database: str) -> None:
+    def __init__(self, source: SourceBundle, database: str, replay) -> None:
         teachers = source.teachers
-        # Preflight every identity up front, including later terms. Materialize
-        # only teachers who actually teach a selected course this term.
-        targets = resolve_teachers(teachers, database)
         selected = {
             key for record in source.records for group in record.teacher_name_sets for key in group
         }
+        # New imports preflight the entire file. A completed term verifies
+        # only its own roster and cannot propose any writes.
+        scope = {key: teachers[key] for key in sorted(selected)} if replay else teachers
+        targets = resolve_teachers(scope, database, replay=replay)
         self.refs_by_key = {}
         self.by_source = {}
         self.decisions = []
@@ -1382,9 +1387,12 @@ def build_sync_plan(
         receipt = history_receipt(source.sha256, database)
         if not receipt or receipt.postprocess_status != "completed":
             raise CourseSyncError("Complete repair_course_history for this release before syncing terms.")
-    resolver = (
-        TeacherResolver(database) if source.teachers is None else ReleaseResolver(source, database)
-    )
+    replay = None
+    if source.teachers is None:
+        resolver = TeacherResolver(database)
+    else:
+        replay = term_receipt(source, database)
+        resolver = ReleaseResolver(source, database, replay)
     merged: OrderedDict[
         tuple[str, tuple[str, ...]],
         tuple[CourseMetadata, tuple[TeacherRef, ...]],
@@ -1464,8 +1472,11 @@ def build_sync_plan(
             )
         )
 
+    if replay:
+        verify_offerings(replay, source, operations, database)
     return SyncPlan(
         source=source,
+        verified_run=str(replay.pk) if replay else None,
         catalog_state=catalog_state,
         teacher_decisions=resolver.decisions,
         planned_teachers=list(resolver.planned_teachers.values()),
@@ -1525,6 +1536,7 @@ def _seal(plan: SyncPlan, database: str) -> dict:
         database,
         source,
         {
+            "verified_run": plan.verified_run,
             "catalog_state": plan.catalog_state,
             "teachers": report["teacher_decisions"],
             "create_teachers": report["teachers_to_create"],
@@ -1693,6 +1705,8 @@ def render_human_report(plan: SyncPlan) -> str:
         "Collisions: 0",
         "Errors: 0",
     ]
+    if plan.verified_run:
+        lines.append(f"Verified prior run {plan.verified_run}. No writes.")
     if plan.planned_teachers:
         lines.append("Teachers proposed/created:")
         lines.extend(

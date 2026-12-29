@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator, validate_email
 
-from core.catalog_sync import content_hash
+from core.catalog_sync import content_hash, database_identity
 from core.models import CatalogSyncChange, CatalogSyncRun
 from courses.models import Course
 from teachers.models import Teacher, TeacherSourceBinding
@@ -399,6 +399,126 @@ def history_receipt(sha256, database):
     ).first()
 
 
+def term_receipt(source, database):
+    """Only an exact, completed release on this catalog can use the replay path."""
+    runs = CatalogSyncRun.objects.using(database).filter(
+        kind="courses", plan__source__sha256=source.sha256, plan__source__term=source.term.source,
+    )
+    try:
+        run = runs.get()
+    except CatalogSyncRun.DoesNotExist:
+        return None
+    except CatalogSyncRun.MultipleObjectsReturned as exc:
+        raise CourseSyncError("Multiple receipts for this course release and term.") from exc
+
+    _require(
+        run.status == "applied" and run.completed_at and run.postprocess_status == "completed",
+        f"Course run {run.pk} is incomplete. Check its status and cache processing.",
+    )
+    plan = run.plan
+    unsigned = {k: v for k, v in plan.items() if k != "fingerprint"}
+    _require(content_hash(unsigned) == plan.get("fingerprint"), f"Invalid course run fingerprint for {run.pk}.")
+    # Restoring a backup preserves the catalog UUID but changes the apply endpoint.
+    _require(
+        plan["kind"] == run.kind and plan["payload"]["counts"] == run.counts
+        and plan["source"]["selected_records"] == source.selected_records
+        and plan["database_identity"].split(":")[0] == database_identity(database).split(":")[0],
+        f"Course receipt {run.pk} does not match this catalog or inventory.",
+    )
+    return run
+
+
+def verify_offerings(run, source, operations, database):
+    """Resolve the original plan's new keys with its own ledger, then compare live UUIDs."""
+    error = f"Recorded offerings for run {run.pk} changed. Review a forward correction."
+    created, written = {}, {}
+    changes = run.changes.using(database).values_list(
+        "model_label", "object_id", "evidence", "after", "compensated_fields",
+    )
+    for model, pk, evidence, after, compensated in changes:
+        _require(not compensated, error)
+        if model == "teachers.teacher":
+            key = evidence.get("course_teacher")
+            _require(key in source.teachers and evidence.get("source") == source.teachers[key], error)
+            _require(all(after.get(f) == source.teachers[key][f] for f in IDENTITY), error)
+            created[f"new:{key}"] = f"existing:{pk}"
+        else:
+            identity = evidence.get("identity")
+            _require(
+                model == "courses.course" and evidence.get("term") == source.term.source
+                and identity and identity not in written, error,
+            )
+            written[identity] = (pk, after)
+
+    # Courses created by the original plan receive their UUIDs at apply time.
+    # Existing rows already have their UUID in the sealed plan.
+    live = {op.course_id: op for op in operations}
+    _require(len(live) == len(operations) and len(created) == run.counts["teacher_created"], error)
+    for item in run.plan["payload"]["courses"]:
+        reason = f"{item['subject_code']}: {error}"
+        roster = tuple(sorted(created.get(key, key) for key in item["teacher_keys"]))
+        pk = item["course_id"]
+        if item["status"] != "unchanged":
+            saved, after = written.pop(item["identity"], (None, None))
+            _require(saved and (pk is None or pk == saved), reason)
+            pk = saved
+            expected = {name: delta["after"] for name, delta in item["changes"].items()}
+            if item["status"] == "create":
+                expected["teachers"] = [key.removeprefix("existing:") for key in roster]
+                _require(isinstance(after.get("teachers"), list), reason)
+                after["teachers"] = sorted(after["teachers"])
+            after.pop("last_updated", None)
+            _require(after == expected, reason)
+        op = live.pop(pk, None)
+        _require(
+            op and op.status == "unchanged" and op.metadata.subject_code == item["subject_code"]
+            and op.teacher_keys == roster, reason,
+        )
+        # Later releases may append terms and take over directory fields.
+        if "terms" in item["changes"]:
+            original = item["changes"]["terms"]["after"]
+            _require(op.course.terms[:len(original)] == original, reason)
+        if item["status"] == "create":
+            _require(
+                op.course.term_year == source.term.year and op.course.term_semester == source.term.semester,
+                reason,
+            )
+    _require(not written and not live, error)
+
+
+def _check_namesakes(key, row, others, replay, database):
+    """Reconstruct the old candidate set only for a verified, read-only replay."""
+    error = f"Unreviewed namesake for {key}."
+    peers = {str(t.pk): [getattr(t, f) for f in IDENTITY] for t in others}
+    _require(all(dept.casefold() != row["department"].casefold() for _, _, dept in peers.values()), error)
+
+    def matches_review():
+        digest = content_hash(sorted(peers.values())) if peers else None
+        return digest == row.get("namesakes_sha256")
+
+    if matches_review():
+        return
+    _require(replay and peers, error)
+    # Walk backwards. Each later creation must itself have approved the
+    # original person and every namesake present at the time it ran.
+    later = CatalogSyncChange.objects.using(database).filter(
+        model_label="teachers.teacher", before={}, compensated_fields=[], object_id__in=peers,
+        run__kind__in=("courses", HISTORY_KIND), run__status="applied",
+        run__postprocess_status="completed", run__completed_at__gt=replay.completed_at,
+    ).order_by("-run__completed_at")
+    owner = [row[f] for f in IDENTITY]
+    for pk, evidence, after in later.values_list("object_id", "evidence", "after"):
+        person = peers.pop(pk, None)
+        reviewed = evidence.get("source", {})
+        _require(
+            person and evidence.get("course_teacher") == content_hash(person)[:16]
+            and [reviewed.get(f) for f in IDENTITY] == person == [after.get(f) for f in IDENTITY]
+            and reviewed.get("namesakes_sha256") == content_hash(sorted([owner, *peers.values()])),
+            error,
+        )
+    _require(matches_review(), error)
+
+
 def _identifiers(email, profile_url):
     if email:
         yield "email:" + email.strip().casefold()
@@ -406,7 +526,7 @@ def _identifiers(email, profile_url):
         yield profile_url.casefold().rstrip("/")
 
 
-def resolve_teachers(teachers, database):
+def resolve_teachers(teachers, database, *, replay=None):
     """Only a reviewed creation may create. Reuse across terms requires its creation receipt."""
     directory = {}
     by_identity, by_name, owners = defaultdict(list), defaultdict(set), defaultdict(set)
@@ -474,12 +594,7 @@ def resolve_teachers(teachers, database):
             else:
                 _require(not matches, f"Unreviewed existing teacher for {key}.")
             candidates = by_name[name_tokens(row["name"])] - {t.pk for t in matches}
-            namesakes = sorted([getattr(directory[pk], f) for f in IDENTITY] for pk in candidates)
-            _require(
-                not any(dept.casefold() == row["department"].casefold() for _, _, dept in namesakes)
-                and (content_hash(namesakes) if namesakes else None) == row.get("namesakes_sha256"),
-                f"Unreviewed namesake for {key}.",
-            )
+            _check_namesakes(key, row, (directory[pk] for pk in candidates), replay, database)
         if not anchor:
             _require(
                 claims.issubset(t.pk for t in matches),
