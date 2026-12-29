@@ -7,9 +7,10 @@ from core.models import CatalogSyncRun
 from teachers.models import Teacher, TeacherAppointmentEvidence, TeacherSourceBinding
 from teachers.services.teacher_release import (
     CONTEXT, OWNED, SCHEMA, catalog_guard, cleared_fields, context, owner_index, owner_key,
+    validate_release, verify_directory_creations,
 )
 from teachers.services.teacher_source import TeacherSyncError, name_tokens
-from teachers.services.teacher_sync import _teacher_identifiers
+from teachers.services.teacher_sync import _teacher_identifiers, prior_evidence_digest
 
 
 def _verified_runs(database, run_ids):
@@ -48,11 +49,15 @@ def build_release(baseline, run_ids, release, database="default"):
             raise TeacherSyncError("Snapshot identity differs from its row key")
         original[pk] = Teacher(id=pk, **{k: snapshot[k] for k in (*CONTEXT, *OWNED)})
     tokens = {pk: owner_key(t) for pk, t in original.items()}
-    changes, bindings, origins = defaultdict(dict), {}, {}
+    changes, origins = defaultdict(dict), {}
+    created, added, reused = {}, {}, {}
+    prior_sha = None
     watched, namespaces, sources = set(), set(), set()
     for run in _verified_runs(database, run_ids):
         plan, payload = run.plan, run.plan["payload"]
         if run.kind == "teachers":
+            if prior_sha is None:
+                prior_sha = payload.get("prior_evidence_sha256", prior_evidence_digest([], []))
             namespaces.add(plan["source"]["namespace"])
             sources.add(content_hash(plan["source"]["files"]))
         for origin in ("legacy_seed", "legacy_course"):
@@ -72,19 +77,21 @@ def build_release(baseline, run_ids, release, database="default"):
                 changes[pk][field] = value
         for binding in payload.get("bindings", []):
             key = _binding_key(binding)
-            if key in bindings:
+            if key in created:
                 raise TeacherSyncError("Repeated source creation in rehearsal")
-            bindings[key] = {**binding, "observations": []}
+            created[key] = binding
         for observation in payload.get("observations", []):
-            binding = bindings[_binding_key(observation)]
-            if (binding["teacher_id"] != observation["teacher_id"]
-                    or content_hash(observation["observation"]) != observation["observation_digest"]):
+            ref = _binding_key(observation), observation["observation_digest"]
+            if ref in added or content_hash(observation["observation"]) != observation["observation_digest"]:
                 raise TeacherSyncError("Inconsistent rehearsal observation")
-            binding["observations"].append(observation["observation"])
+            added[ref] = observation
+        for ref in payload.get("reused_observations", []):
+            reused[_binding_key(ref), ref["observation_digest"]] = ref
 
     if len(namespaces) != 1:
         raise TeacherSyncError("Expected one reviewed teacher namespace")
     namespace = namespaces.pop()
+    bindings = _verified_bindings(database, namespace, created, added, reused, prior_sha)
     rows = {}
     for key, binding in sorted(bindings.items()):
         pk = binding["teacher_id"]
@@ -98,15 +105,21 @@ def build_release(baseline, run_ids, release, database="default"):
             if pk in origins:
                 row["catalog_guard"] = catalog_guard(initial)
             elif not any(_teacher_identifiers(initial).values()):
-                raise TeacherSyncError(f"Missing reviewed historical identity for {pk}")
+                row.update(origin="course_directory", catalog_guard=catalog_guard(initial))
+                watched.add(content_hash(["name", name_tokens(initial.name)]))
             rows[pk] = row
         evidence = deepcopy(binding["evidence"])
         for collision in evidence.get("reviewed_source_identifier_collisions", []):
             collision["owner_keys"] = sorted(tokens[x] for x in collision.pop("existing_teacher_ids"))
         for kind, value in evidence["identifiers"].items():
             watched.add(content_hash([kind, value]))
-        rows[pk]["bindings"].append({"relation_key": key[0], "context_digest": key[1],
-                                     "evidence": evidence, "observations": sorted(binding["observations"], key=content_hash)})
+        entry = {"relation_key": key[0], "context_digest": key[1], "evidence": evidence,
+                 "observations": sorted(binding["observations"], key=content_hash)}
+        if binding.get("requires_existing"):
+            entry["requires_existing"] = True
+        if required := binding.get("required_observations"):
+            entry["required_observations"] = sorted(required)
+        rows[pk]["bindings"].append(entry)
 
     current = {str(t.pk): t for t in Teacher.objects.using(database).all()}
     if set(current) != set(original) or not changes.keys() <= rows.keys():
@@ -120,24 +133,50 @@ def build_release(baseline, run_ids, release, database="default"):
             for state in (original[pk], teacher):
                 watched.update(content_hash([k, v]) for k, v in _teacher_identifiers(state).items() if v)
 
-    _check_evidence(database, namespace, bindings)
-    return {"schema": SCHEMA, "release": release, "namespace": namespace, "source_inventories": sorted(sources),
+    data = {"schema": SCHEMA, "release": release, "namespace": namespace, "source_inventories": sorted(sources),
             "owners": owner_index(original.values(), watched),
             "teachers": sorted(rows.values(), key=lambda row: row["key"])}
+    validate_release(data)
+    verify_directory_creations(rows, database)
+    return data
 
 
-def _check_evidence(database, namespace, bindings):
+def _verified_bindings(database, namespace, created, added, reused, prior_sha):
+    """Reconcile the rehearsal with its sealed starting state. Export only referenced contexts."""
     stored = TeacherSourceBinding.objects.using(database).filter(namespace=namespace, binding_kind="profile")
-    ids = {}
-    for b in stored:
+    by_id = {b.pk: b for b in stored}
+    old_bindings, old_observations = [], []
+    for b in by_id.values():
+        item = created.get((b.relation_key, b.context_digest))
+        if item is None:
+            old_bindings.append(b)
+        elif item["teacher_id"] != str(b.teacher_id) or item["evidence"] != b.evidence:
+            raise TeacherSyncError("Rehearsal binding differs from its creation plan")
+
+    requested = {**reused, **added}
+    result = {}
+    for obs in TeacherAppointmentEvidence.objects.using(database).filter(binding__in=stored).iterator():
+        b = by_id[obs.binding_id]
         key = b.relation_key, b.context_digest
-        item = bindings.get(key)
-        if not item or item["teacher_id"] != str(b.teacher_id) or item["evidence"] != b.evidence:
-            raise TeacherSyncError("Unexpected rehearsal binding")
-        ids[b.pk] = key
-    expected = {(key, content_hash(v)) for key, b in bindings.items() for v in b["observations"]}
-    observed = TeacherAppointmentEvidence.objects.using(database).filter(binding__in=stored)
-    actual = {(ids[o.binding_id], o.observation_digest) for o in observed}
-    if (len(ids) != len(bindings) or expected != actual
-            or any(content_hash(o.observation) != o.observation_digest for o in observed)):
+        ref = key, obs.observation_digest
+        if content_hash(obs.observation) != obs.observation_digest:
+            raise TeacherSyncError("Rehearsal observation digest mismatch")
+        if ref not in added:
+            old_observations.append((str(b.pk), obs.observation_digest, obs.source_sha256))
+        item = requested.pop(ref, None)
+        if item is None:
+            continue
+        if item["teacher_id"] != str(b.teacher_id) or (ref in added and item["source_sha256"] != obs.source_sha256):
+            raise TeacherSyncError("Rehearsal observation owner or source changed")
+        entry = result.setdefault(key, {"teacher_id": str(b.teacher_id), "evidence": b.evidence, "observations": []})
+        if key not in created:
+            entry["requires_existing"] = True
+        if ref not in added:
+            entry.setdefault("required_observations", []).append(obs.observation_digest)
+        entry["observations"].append(obs.observation)
+
+    if requested or not created.keys() <= result.keys():
         raise TeacherSyncError("Incomplete rehearsal bindings or observations")
+    if prior_evidence_digest(old_bindings, old_observations) != prior_sha:
+        raise TeacherSyncError("Pre-existing rehearsal evidence changed")
+    return result

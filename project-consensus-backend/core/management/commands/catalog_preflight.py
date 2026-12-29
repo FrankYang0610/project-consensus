@@ -12,11 +12,13 @@ from core.catalog_sync import LEGACY_SEEDS, CatalogSchema, code_version, databas
 from core.models import CatalogDatabaseIdentity, CatalogSyncRun
 
 
-def course_statistics(database):
+def course_statistics(database, *, include_aliases=False):
     """Read each M2M row once. A course without a teacher still has an identity."""
     from courses.models import Course
 
-    rows = (Course.objects.using(database).order_by("pk")
+    # During a forward deployment the live schema may predate the alias field.
+    manager = Course.all_objects if include_aliases else Course.objects
+    rows = (manager.using(database).order_by("pk")
             .values_list("pk", "subject_code", "teachers__pk").iterator())
     identities = {}
     links = 0
@@ -48,7 +50,7 @@ class Command(BaseCommand):
         errors, stats = [], {}
         for (label, seed), model_name in LEGACY_SEEDS.items():
             model = apps.get_model(label, model_name)
-            count = model.objects.using(database).count() if model._meta.db_table in tables else 0
+            count = model._base_manager.using(database).count() if model._meta.db_table in tables else 0
             stats[label] = count
             if count and (label, seed) not in executor.loader.applied_migrations:
                 errors.append(f"{label}.{seed} missing despite existing business data")
@@ -77,7 +79,13 @@ class Command(BaseCommand):
                 if any(stats["rating_mismatches"].values()):
                     errors.append("Stored rating or vote aggregates differ from their source records.")
         if stats.get("courses") and not applied_schema_errors:
-            stats.update(course_statistics(database))
+            old_catalog = ("courses", "0004_course_offering_aliases") not in executor.loader.applied_migrations
+            stats.update(course_statistics(database, include_aliases=old_catalog))
+            if not old_catalog:
+                from courses.models import Course
+
+                stats["course_aliases"] = Course.all_objects.using(database).filter(merged_into__isnull=False).count()
+                stats["courses"] -= stats["course_aliases"]
             duplicates = stats["duplicate_course_identities"]
             if duplicates:
                 errors.append(f"{len(duplicates)} duplicate Course identities need review")

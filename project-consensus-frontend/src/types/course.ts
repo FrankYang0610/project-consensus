@@ -13,6 +13,7 @@ export type SemesterKey = "spring" | "summer" | "fall";
 export interface TeacherInfo {
   id: string;             // Teacher UUID
   name: string;
+  rosterOnly?: boolean;
   avatarUrl?: string;
   department?: string;
 }

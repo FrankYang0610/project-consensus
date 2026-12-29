@@ -1,12 +1,12 @@
-# 教师更新的生产合入计划
+# 教师与课程更新的生产合入计划
 
-已完成教师更新后，单独更新课程请按[课程增量同步手册](../project-consensus-backend/courses/README.md#incremental-course-synchronization)操作。课程更新包沿用相同的子模块与部署目录，不需要再次执行教师导入。
+从已完成课程 R2 的旧库向前升级，依次验收 R3 补充包、2027 春季教师包、2027 春季课程包。已经验收的步骤查回执即可。课程包沿用相同的子模块与部署目录。勿重跑初始化或回退既有迁移。
 
 ## 1. 固定来源
 
 公开仓的 `project-consensus-backend/database` 是子模块。审核通过的公开提交决定数据仓提交。部署仓的同一路径为普通目录，两个分支均保留生产初始化文件，只从被锁定的数据提交提取 `releases/*.json`。原始名单、`teacher_refresh/`、私有证据和数据库快照留在数据维护环境。
 
-在数据仓执行 `python3 -B teacher_refresh/verify_sources.py`。来源完整性与身份审核分别验收。按[本地模拟手册](simulated-migration.md)核对发行包，保留独立 SHA-256 回执。新增发行文件使用新名称，禁止覆盖或删除已发布版本。发行文件用普通 Git，原始课程数据的 LFS 规则保持不变。
+在数据仓执行 `python3 -B teacher_refresh/verify_sources.py` 核对历史初始化输入。每次刷新另行冻结新名单和证据，按[本地模拟手册](simulated-migration.md)核对发行包，保留独立 SHA-256 回执。新增发行文件使用新名称，禁止覆盖或删除已发布版本。发行文件用普通 Git，原始课程数据的 LFS 规则保持不变。
 
 ## 2. 从公开仓到部署仓
 
@@ -52,14 +52,15 @@ python -B manage.py showmigrations teachers courses core --database default
 python -B manage.py migrate --plan --database default
 ```
 
-两个历史 `0002` 应已应用。若有未记录的旧导入、意外空库、重复课程身份或未知变更，暂停排查。不要回退、重导、使用 `--fake` 或临时生成迁移。使用候选代码对同一目标预检。从教师更新前的旧库首次升级到当前代码，预期如下四项。已完成教师更新的库只应剩下 `courses.0003_allow_level_zero` 或没有待执行迁移。只批准实际未执行且已经核对的项目。
+两个历史 `0002` 应已应用。若有未记录的旧导入、意外空库、重复课程身份或未知变更，暂停排查。不要回退、重导、使用 `--fake` 或临时生成迁移。使用候选代码对同一目标预检。下方列出从教师更新前的旧库开始可能需要的五项。只批准实际未执行且已经核对的项目。已完成 R2 的库只应剩下 `courses.0004_course_offering_aliases` 或没有待执行迁移。
 
 ```bash
 python -B manage.py catalog_preflight --json \
   --allow-pending core.0002_catalog_sync \
   --allow-pending core.0003_catalog_database_identity \
   --allow-pending teachers.0003_incremental_teacher_sources \
-  --allow-pending courses.0003_allow_level_zero
+  --allow-pending courses.0003_allow_level_zero \
+  --allow-pending courses.0004_course_offering_aliases
 ```
 
 ## 4. 备份与执行窗口
@@ -70,16 +71,24 @@ python -B manage.py catalog_preflight --json \
 
 核对[安全更新](security-update.md)、登录和 CSRF、邮件、上传、缓存、Worker、HTTPS 及 `check --deploy`，确认 `DEBUG=false`、`SEED_DEMO_DATA=false`，再批准合入 `prod`。由单个发布任务执行 `python -B manage.py migrate --noinput --database default`，已配置 Pre-deploy 时勿重复执行。确认 Web 与 Worker 版本、`migrate --check` 和 `catalog_preflight --json` 均正确。
 
+### 从已完成的 R2 向前更新课程
+
+核对 R2 的历史修正和六个学期回执，确认所有运行均已提交、缓存处理成功、历史修正没有跳过。结构迁移只增加可空的课程引用和约束。等 Web 与 Worker 都支持旧链接后，按[课程补充包步骤](../project-consensus-backend/courses/README.md#r3-supplement)单独执行历史修正和三个学期更新。无需重新执行教师更新、R2 或初始化。
+
+核对旧链接跳转、有效课程数与保存的课程 UUID 总数。若任一端出现评价、投票、摘要、培养计划或受保护链接，停止该批，重新审核。补充包写入后应保持能识别旧链接的读取版本，回退到更早代码会再次显示重复课程。
+
 ### 单独执行教师更新
 
-进入同一后端实例的 `project-consensus-backend/`。从独立回执提供 `TEACHER_SHA256`，先预览。只在获准后单独执行，禁止挂到构建、Web 或 Worker 启动。不要执行课程同步。
+2027 春季教师包按已完成的旧教师更新、课程 R2 和 R3 验收。先检查这三批的运行及缓存回执。在当前教师包验收后，用这次的目录生成后续课程包。旧课程包内的身份键包含当时的院系，转系后重放可能被拒绝。保留旧账本，不要修改旧包、手工改回院系或放宽匹配条件。
+
+进入同一后端实例的 `project-consensus-backend/`。从独立回执取得单个文件名 `TEACHER_RELEASE` 和文件摘要 `TEACHER_SHA256`，在本次维护终端设置。先预览，获准后单独应用。禁止挂到构建、Web 或 Worker 启动。教师更新期间不要执行课程同步。
 
 ```bash
 set -eu
 umask 077
 : "${CATALOG_TARGET_REALM:?}" "${TEACHER_SHA256:?}"
 RUN_ROOT=$(mktemp -d)
-SOURCE=database/releases/polyu-teacher-updates-2026-12-25.json
+SOURCE="database/releases/${TEACHER_RELEASE:?}"
 teacher_sync() {
   python -B manage.py sync_teacher_release --database default \
     --source "$SOURCE" --expected-sha256 "$TEACHER_SHA256" --json "$@"
@@ -94,9 +103,15 @@ teacher_sync --apply --apply-plan "$RUN_ROOT/preview.json"
 teacher_sync --dry-run
 ```
 
+### 单独执行春季课程更新
+
+先核对教师资料、院系和运行回执，确认教师阶段的课程、授课关系和评价均未改变。再按[春季课程步骤](../project-consensus-backend/courses/README.md#spring-2027)使用 `database/releases/polyu-course-updates-2027-spring.json`。本包只同步 `20262`，原始记录数为 6,839。无需执行历史修正。
+
+在目标库重新预览，分别检查复用教师、新增目录档案、仅有课表标识的档案和暂缓组合。按完整教师集合核对课程及旧 UUID。仅使用该计划批准的三项数量执行。原有评价和评分继续属于原课程。部分组合暂缓时只更新已批准组合，整个课号暂缓时不追加本学期。
+
 ## 6. 验收、暂停与恢复
 
-保存版本、哈希、计划指纹、运行号与缓存后处理状态。复跑时确认更新、创建和新增证据均为零。对账教师、院系、搜索、分页、课程嵌套教师和用户内容，确认既有 UUID、课程、授课关系与学期未变。
+保存版本、哈希、计划指纹、运行号与缓存后处理状态。每一阶段验收后立即复跑本阶段预览，确认更新、创建和新增证据均为零。对账教师、院系、搜索、分页、课程嵌套教师和用户内容。课程阶段检查续开课只追加一次学期，单学期兼容字段、原授课关系和原评价学期保持不变。新组合须有独立 UUID，核对全站课程、教师和投票聚合。
 
 若执行中断，先查事务和账本。未提交时重新预览。已提交但缓存刷新失败时修复缓存。资料错误优先前向修正，必要时按运行号预览字段补偿，仅恢复仍由该运行拥有的值。
 

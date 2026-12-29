@@ -28,16 +28,16 @@ def create_course_review(user: User, course: Course, payload: dict) -> CourseRev
     Raises:
         AlreadyReviewedError: If user has already reviewed this course
     """
-    # Fast path pre-check
-    if CourseReview.objects.filter(author=user, course=course).exists():
-        raise AlreadyReviewedError("You have already reviewed this course.")
-    
     # Sanitize content
     if "content" in payload:
         payload["content"] = sanitize_course_review_html(payload["content"])
     
     try:
         with transaction.atomic():
+            # Both review endpoints can have read the URL before a catalog update committed.
+            course = Course.objects.select_for_update(no_key=True).get(pk=Course.canonical_id(course.pk))
+            if CourseReview.objects.filter(author=user, course=course).exists():
+                raise AlreadyReviewedError("You have already reviewed this course.")
             instance = CourseReview.objects.create(
                 author=user,
                 course=course,

@@ -6,6 +6,7 @@ from typing import override
 from rest_framework import viewsets, permissions, serializers, status
 from rest_framework.decorators import action
 from rest_framework.filters import SearchFilter
+from rest_framework.generics import get_object_or_404
 from core.ordering import StableOrderingFilter
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.request import Request
@@ -89,6 +90,13 @@ class CourseViewSet(viewsets.ReadOnlyModelViewSet):
 
     # Enable pagination for the courses list endpoint so the frontend can lazy‑load
     pagination_class = CourseListPagination
+
+    @override
+    def get_object(self):
+        courses = self.filter_queryset(self.get_queryset())
+        course = get_object_or_404(courses, pk=Course.canonical_id(self.kwargs["course_id"]))
+        self.check_object_permissions(self.request, course)
+        return course
 
     @override
     def get_queryset(self):  # type: ignore[override]
@@ -213,7 +221,7 @@ class CourseViewSet(viewsets.ReadOnlyModelViewSet):
 
         return Response(
             {
-                "courseId": str(course.course_id),
+                "courseId": str(result["course_id"]),
                 "rating": {
                     "recommendCount": result["recommend_count"],
                     "notRecommendCount": result["not_recommend_count"],

@@ -9,8 +9,9 @@ from pathlib import Path
 from django.core.exceptions import ValidationError
 
 from core.catalog_sync import content_hash, write_private
+from core.models import CatalogSyncChange
 from teachers.models import Teacher
-from teachers.services.teacher_source import PROFILE_FIELDS, TeacherSyncError, name_tokens
+from teachers.services.teacher_source import PROFILE_FIELDS, TeacherSyncError, name_tokens, personal_profile_identifier
 from teachers.services.teacher_sync import _teacher_identifiers
 
 SCHEMA = "teacher-update-v1"
@@ -30,6 +31,53 @@ def owner_key(teacher):
 
 def catalog_guard(teacher):
     return content_hash({field: getattr(teacher, field) for field in (*CONTEXT, *PROFILE_FIELDS)})
+
+
+def verify_directory_creations(rows, database):
+    """A course-created directory stub needs its own original receipt, never a timetable label."""
+    pending = {pk: row for pk, row in rows.items() if row["origin"] == "course_directory"}
+    if not pending:
+        return
+    creations = CatalogSyncChange.objects.using(database).filter(
+        model_label="teachers.teacher", object_id__in=pending, before={},
+        run__kind__in=("courses", "course_history"), run__status="applied",
+    ).values_list("object_id", "run__plan__source__sha256", "after", "evidence", "compensated_fields")
+    for pk, sha, after, evidence, compensated in creations:
+        row = pending.pop(pk, None)
+        source = evidence.get("source", {})
+        if (not row or compensated or not sha or source.get("kind") != "directory"
+                or after != row["identity"] or any(source.get(k) != after[k] for k in CONTEXT)):
+            raise TeacherSyncError(f"Invalid course directory creation for {pk}")
+        receipt = content_hash([sha, after, evidence])
+        obs = row["bindings"][0]["observations"][0]
+        if (obs["source_url"] != source.get("directory_url")
+                or obs["refresh_provenance"]["course_creation_sha256"] != receipt):
+            raise TeacherSyncError(f"Course directory receipt changed for {pk}")
+    if pending:
+        raise TeacherSyncError("Missing course directory creation receipt")
+
+
+def _validate_directory_profile(row, owners):
+    # Only an approved first personal page may fill a blank directory stub.
+    profile = row["after"].get("profile_url", "")
+    if (row["identity"]["email"] or any(row["before"].values())
+            or not set(row["after"]) <= {"title", "avatar_url", "profile_url"}
+            or not personal_profile_identifier(profile) or not profile.startswith("https://")
+            or not SHA.fullmatch(row["catalog_guard"]) or len(row["bindings"]) != 1):
+        raise TeacherSyncError("Invalid course directory profile")
+    entry, = row["bindings"]
+    evidence = entry["evidence"]
+    personal_url = personal_profile_identifier(profile)
+    if (evidence.get("method") != "reviewed" or evidence["identifiers"].get("profile_url") != personal_url
+            or len(entry["observations"]) != 1 or owners.get(content_hash(["profile_url", personal_url])) != []):
+        raise TeacherSyncError("Missing reviewed personal page")
+    obs, = entry["observations"]
+    proof = obs.get("refresh_provenance", {})
+    if (obs.get("profile_url") != profile or not obs.get("source_url")
+            or any(obs.get(k) != row["identity"][k] for k in ("name", "department"))
+            or not all(SHA.fullmatch(proof.get(k, "")) for k in (
+                "course_creation_sha256", "previous_record_sha256", "record_sha256", "detail_sha256"))):
+        raise TeacherSyncError("Incomplete course directory evidence")
 
 
 def owner_index(teachers, watched):
@@ -95,6 +143,8 @@ def validate_release(data):
         if row["origin"] in ("legacy_seed", "legacy_course"):
             if fields or not SHA.fullmatch(row["catalog_guard"]):
                 raise TeacherSyncError("Historical identity-only targets cannot change profiles")
+        elif row["origin"] == "course_directory":
+            _validate_directory_profile(row, owners)
         elif row["origin"] != "directory":
             raise TeacherSyncError("Unsupported teacher origin")
         for field in fields:
@@ -102,6 +152,8 @@ def validate_release(data):
         if not row["bindings"]:
             raise TeacherSyncError("Teacher has no approved source context")
         for entry in row["bindings"]:
+            if type(entry.get("requires_existing", False)) is not bool:
+                raise TeacherSyncError("Invalid source binding requirement")
             key = entry["relation_key"], entry["context_digest"]
             if (not isinstance(key[0], str) or not 0 < len(key[0]) <= 2048 or not SHA.fullmatch(key[1])
                     or key in bindings or not isinstance(entry["evidence"], dict) or not entry["evidence"]
@@ -116,6 +168,10 @@ def validate_release(data):
             digests = [content_hash(obs) for obs in entry["observations"]]
             if len(set(digests)) != len(digests):
                 raise TeacherSyncError("Repeated appointment observation")
+            required = entry.get("required_observations", [])
+            if (not isinstance(required, list) or required != sorted(set(required))
+                    or not set(required) <= set(digests) or (required and not entry.get("requires_existing"))):
+                raise TeacherSyncError("Invalid existing appointment requirement")
 
 
 def _unique_object(pairs):

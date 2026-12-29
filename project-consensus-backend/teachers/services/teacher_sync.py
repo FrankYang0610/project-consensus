@@ -41,6 +41,13 @@ def _binding_key(record: TeacherSourceRecord) -> tuple[str, str]:
     return record.relation_key, record.context_digest
 
 
+def prior_evidence_digest(bindings, observations):
+    """Seal the local evidence that must survive the next refresh unchanged."""
+    owners = sorted((str(b.pk), b.relation_key, b.context_digest, str(b.teacher_id), digest(b.evidence))
+                    for b in bindings)
+    return digest([owners, sorted(observations)])
+
+
 def _identity_decision(source: TeacherSource, record: TeacherSourceRecord) -> dict[str, Any] | None:
     decision = source.identity_decisions.get(record.source_key)
     if record.source_key not in source.identity_decisions:
@@ -193,14 +200,14 @@ def build_teacher_plan(source: TeacherSource, *, database: str = "default") -> d
                 raise TeacherSyncError("Portable target identity changed after compilation; review and compile again.")
         reviewed_binding_state = [binding_states[key][0] for key in sorted(reviewed_keys)]
     bindings = {(b.relation_key, b.context_digest): b for b in binding_rows}
-    observations = set()
+    observations = {}
     existing_observations = TeacherAppointmentEvidence.objects.using(database).filter(
         binding__namespace=source.namespace, binding__binding_kind="profile",
-    ).values_list("binding_id", "observation_digest", "observation")
-    for binding_id, stored_digest, body in existing_observations.iterator(chunk_size=500):
+    ).values_list("binding_id", "observation_digest", "observation", "source_sha256")
+    for binding_id, stored_digest, body, source_sha in existing_observations.iterator(chunk_size=500):
         if digest(body) != stored_digest:
             raise TeacherSyncError(f"Stored observation digest mismatch for binding {binding_id}: {stored_digest}")
-        observations.add((binding_id, stored_digest))
+        observations[binding_id, stored_digest] = source_sha
     unknown_decisions = set(source.identity_decisions) - {record.source_key for record in source.records}
     if unknown_decisions:
         raise TeacherSyncError(f"Identity decisions refer to unknown source keys: {sorted(unknown_decisions)}")
@@ -341,6 +348,7 @@ def build_teacher_plan(source: TeacherSource, *, database: str = "default") -> d
     changes, observation_creates, field_conflicts = [], [], []
     binding_plans: dict[tuple[str, str], dict[str, Any]] = {}
     observation_plans = set()
+    reused = set()
     for teacher_id, source_records in sorted(matched.items()):
         teacher = teachers[teacher_id]
         values: dict[str, dict[str, Any]] = defaultdict(dict)
@@ -372,7 +380,9 @@ def build_teacher_plan(source: TeacherSource, *, database: str = "default") -> d
             observation_digest = digest(record.observation)
             observation_key = (key, observation_digest)
             exists = binding and (binding.pk, observation_digest) in observations
-            if not exists and observation_key not in observation_plans:
+            if exists:
+                reused.add((teacher_id, *key, observation_digest))
+            elif observation_key not in observation_plans:
                 observation_plans.add(observation_key)
                 observation_creates.append({"relation_key": record.relation_key, "context_digest": record.context_digest,
                                             "source_sha256": source.manifest_sha256, "observation_digest": observation_digest,
@@ -501,6 +511,16 @@ def build_teacher_plan(source: TeacherSource, *, database: str = "default") -> d
                           "lifecycle_claims": lifecycle_claims, "lifecycle_reviewed_evidence": lifecycle_reviewed,
                           "lifecycle_pending_claims": len(lifecycle_pending),
                           "teacher_created": 0, "teacher_deleted": 0, "teacher_merged": 0}}
+    # The historical identity-only workflows already pin their relevant owners.
+    # An unrelated appointment for the same owner must not invalidate that review.
+    if binding_rows and not (legacy_targets or course_targets):
+        payload["prior_evidence_sha256"] = prior_evidence_digest(
+            binding_rows, ((str(pk), checksum, sha) for (pk, checksum), sha in observations.items()))
+        updated = {item["teacher_id"] for item in changes}
+        payload["reused_observations"] = [
+            {"teacher_id": pk, "relation_key": relation, "context_digest": context, "observation_digest": checksum}
+            for pk, relation, context, checksum in sorted(reused) if pk in updated
+        ]
     if legacy_targets:
         if changes:
             raise TeacherSyncError("Historical seed binding-only batch cannot contain any Teacher profile updates.")

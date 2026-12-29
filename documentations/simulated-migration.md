@@ -6,6 +6,13 @@
 
 如已完成教师同步，需要演练后续课程批次，请使用[课程增量同步手册](../project-consensus-backend/courses/README.md#incremental-course-synchronization)。
 
+## 后续教师批次
+
+1. 固定本批输入和文件摘要。恢复两份已完成前序批次的本地快照，保留来源绑定、任职证据和课程创建账本。2027 春季教师包使用课程 R3 完成后的快照。下文的十阶段和旧样本统计仅供复现首批更新。
+2. 在第一份库保存 `catalog_verify` 基线，依次核对并应用获批资料和院系计划。用 `build_teacher_release` 指定这份基线和本批运行号，输出新文件。首批的原始审核材料不参与目标库的更新。
+3. 第二份库只用新文件，按[部署手册](production-plan.md#单独执行教师更新)重新预览、核对并应用。比对资料、课程、用户数据、绑定和每条任职证据的内容。两条路径的运行号、操作时间及来源文件摘要会不同。再次预览应无实质写入。
+4. 独立重建的测试库可能使用不同 UUID。按原始身份核对结果并验证受保护关系仍指向各库原有 UUID。更换数据库必须重新生成计划。
+
 ## 1. 公开检出的检查方法
 
 使用没有本地 `.env`、没有拉取子模块的临时检出。以下是 Bash 示例。先确认 Docker 指向本机，端口空闲，使用全新的 Compose 项目。项目的 [CI](../.github/workflows/ci.yml) 给出了镜像、版本和各项检查。示例的数据库口令只对应项目提供的本地 Compose 服务。
@@ -126,14 +133,17 @@ python manage.py showmigrations teachers courses core --database default
 python manage.py migrate --plan --database default
 ```
 
-该基线含 47 条迁移记录。要求 `teachers.0002_import_teachers_from_database` 和 `courses.0002_import_courses_from_database` 已应用。以下白名单适用于该基线升级到当前代码。新增的 `courses.0003_allow_level_zero` 只登记等级选项，原教师验收记录中的迁移总数比当前少一条。发现额外迁移、缺失历史、重复身份或数据库指向不符时停止。
+该基线含 47 条迁移记录。要求 `teachers.0002_import_teachers_from_database` 和 `courses.0002_import_courses_from_database` 已应用。以下白名单适用于该基线升级到当前代码。`courses.0003_allow_level_zero` 登记等级选项，`courses.0004_course_offering_aliases` 新增旧课程指向有效课程的可空引用。发现额外迁移、缺失历史、重复身份或数据库指向不符时停止。
+
+课程演练应恢复已核准的旧库快照，或恢复已核对完的 R2 快照。原始变体文件与旧部署的合并文件具有不同的分组。旧课程导入还会对同名候选取前 50 条并按评分选择教师，未固定候选顺序。空库跑完 `0002` 只能验证初始化链，不能保证得到同一批历史教师身份。若 R2 预览报告缺人或冲突，保留诊断，切换到已验证基线，不手工补人或放宽身份条件。
 
 ```bash
 python manage.py catalog_preflight --database default --json \
   --allow-pending core.0002_catalog_sync \
   --allow-pending core.0003_catalog_database_identity \
   --allow-pending teachers.0003_incremental_teacher_sources \
-  --allow-pending courses.0003_allow_level_zero
+  --allow-pending courses.0003_allow_level_zero \
+  --allow-pending courses.0004_course_offering_aliases
 python manage.py migrate --noinput --database default
 python manage.py migrate --check --database default
 python manage.py catalog_preflight --database default --json

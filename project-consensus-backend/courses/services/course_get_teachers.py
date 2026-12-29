@@ -10,7 +10,7 @@ from teachers.models import Teacher
 
 def teacher_summaries():
     # Other offerings choose the first non-shared teacher in this order.
-    teachers = Teacher.objects.only("id", "name", "avatar_url", "department").order_by("pk")
+    teachers = Teacher.objects.with_roster_source().only("id", "name", "avatar_url", "department").order_by("pk")
     return Prefetch("teachers", queryset=teachers)
 
 

@@ -76,7 +76,7 @@ def migration_state(database="default"):
 
 
 def _require_empty_seed_target(model, database, seed):
-    if model.objects.using(database).exists():
+    if model._base_manager.using(database).exists():
         raise CommandError(
             f"Business data exists but {seed} is not applied; manual history reconciliation required."
         )
@@ -353,7 +353,10 @@ def compensation_plan(run_id, database="default"):
             deferred.append({"change": change.pk, "reason": "Created object or evidence is retained; use a reviewed forward fix."})
             continue
         model = apps.get_model(label)
-        obj = model.objects.using(database).get(pk=change.object_id)
+        obj = model._base_manager.using(database).get(pk=change.object_id)
+        if label == "courses.course" and obj.merged_into_id:
+            deferred.append({"change": change.pk, "reason": "Archived offering requires a reviewed forward fix."})
+            continue
         restore, current = {}, {}
         for field, before in change.before.items():
             if field not in allowed:
@@ -383,7 +386,7 @@ def apply_compensation(run_id, reviewed, database="default"):
         for change in changes:
             if change.before and compensatable_fields(change):
                 model = apps.get_model(change.model_label)
-                model.objects.using(database).select_for_update(no_key=True).get(pk=change.object_id)
+                model._base_manager.using(database).select_for_update(no_key=True).get(pk=change.object_id)
         current = compensation_plan(run_id, database)
         assert_reviewed_plan(reviewed, current)
         compensation = begin_run("compensation", current, database)

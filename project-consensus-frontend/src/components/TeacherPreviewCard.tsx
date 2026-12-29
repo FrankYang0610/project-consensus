@@ -33,6 +33,9 @@ export function TeacherPreviewCard({ teacher }: TeacherPreviewCardProps) {
                 <h3 className="text-base sm:text-lg font-semibold truncate">
                   {teacher.name}
                 </h3>
+                {teacher.rosterOnly && (
+                  <p className="text-xs text-muted-foreground">{t("teacher.rosterOnly")}</p>
+                )}
                 {teacher.title && (
                   <p className="text-xs sm:text-sm text-muted-foreground truncate">
                     {teacher.title}

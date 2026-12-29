@@ -29,10 +29,16 @@ export default function CourseDetailPage({ params }: { params: Promise<{ courseI
   return <CourseDetails key={courseId} courseId={courseId} />;
 }
 
-function CourseDetails({ courseId }: { courseId: string }) {
+function CourseDetails({ courseId: requestedId }: { courseId: string }) {
   const { t } = useI18n();
   const router = useRouter();
-  const { data: course, loading, error, retry } = useResource(courseId, init => fetchCourseById(courseId, init));
+  const { data: course, loading, error, retry } = useResource(requestedId, init => fetchCourseById(requestedId, init));
+  const courseId = course?.courseId ?? requestedId;
+  useEffect(() => {
+    if (courseId !== requestedId) {
+      router.replace(`/courses/${courseId}${location.search}${location.hash}`, { scroll: false });
+    }
+  }, [courseId, requestedId, router]);
   const [sort, setSort] = useState("mostLiked");
   const [selectedTerms, setSelectedTerms] = useState<Record<string, boolean>>({});
   const [[ratingMin, ratingMax], setRange] = useState([0, 10]);

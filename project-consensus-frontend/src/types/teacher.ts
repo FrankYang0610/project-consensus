@@ -52,6 +52,7 @@ export interface TeacherCourseRef {
 export interface Teacher {
   id: string; // UUID string
   name: string;
+  rosterOnly?: boolean;
   title?: string; // e.g., Professor, Dr.
   department?: string;
   avatarUrl?: string;

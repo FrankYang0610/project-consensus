@@ -18,6 +18,7 @@ from core.catalog_sync import content_hash
 from courses.models import Course
 from courses.serializers import CourseSerializer
 from courses.services.course_aggregates import rating_mismatches
+from courses.services.course_get_teachers import teacher_summaries
 from courses.services.course_release import HISTORY_KIND
 from teachers.models import Teacher
 from teachers.serializers import TeacherSerializer
@@ -115,7 +116,8 @@ def snapshot(database):
     labels.append("auth.User")
     for label in labels:
         model = apps.get_model(label)
-        data[label] = {str(row[model._meta.pk.attname]): normalized(row) for row in model.objects.using(database).values()}
+        manager = Course.all_objects if model is Course else model.objects
+        data[label] = {str(row[model._meta.pk.attname]): normalized(row) for row in manager.using(database).values()}
     fingerprint_logins(data)
     data["course_teacher_links"] = sorted([str(c), str(t)] for c, t in Course.teachers.through.objects.using(database).values_list("course_id", "teacher_id"))
     return data
@@ -171,7 +173,7 @@ class Command(BaseCommand):
         errors, report = [], {}
         current = snapshot(database)
         ownership, created, written = {}, set(), set()
-        repairs, ratings = {}, {}
+        repairs, ratings, aliases = {}, {}, {}
         verify_ratings = False
         if options["run"]:
             from core.models import CatalogSyncChange, CatalogSyncRun
@@ -185,6 +187,10 @@ class Command(BaseCommand):
                     if options["stage"] != "courses" or repairs.keys() & approved.keys():
                         raise CommandError("Expected one course-stage history correction per existing course.")
                     repairs.update(approved)
+                    for pair in run.plan["payload"].get("consolidations", []):
+                        if pair["alias"] in aliases:
+                            raise CommandError("A course cannot be consolidated twice.")
+                        aliases[pair["alias"]] = pair
                     verify_ratings |= "teacher_ratings" in run.plan["payload"]
                     ratings.update(scores)
             errors.extend(
@@ -209,6 +215,8 @@ class Command(BaseCommand):
                         errors.append(f"Unapproved rating change {change.pk}")
                 for field, after in change.after.items():
                     key = (*object_key, field)
+                    if field == "merged_into_id" and (run.kind != HISTORY_KIND or change.object_id not in aliases):
+                        errors.append(f"Unapproved course alias {change.object_id}")
                     if change.model_label == "courses.course" and field == "teachers":
                         after = sorted(after)
                         if change.before and (run.kind != HISTORY_KIND or change.object_id not in repairs):
@@ -240,6 +248,14 @@ class Command(BaseCommand):
                 if ownership.get(("courses.course", course_id, "teachers")) != expected:
                     errors.append(f"Course history plan and ledger differ for {course_id}")
             report["approved_history_courses"] = len(repairs)
+            for source, pair in aliases.items():
+                expected = {"before": None, "after": pair["target"]}
+                if ownership.get(("courses.course", source, "merged_into_id")) != expected:
+                    errors.append(f"Missing or inconsistent course alias {source}")
+                terms = ownership.get(("courses.course", pair["target"], "terms"))
+                if not terms or terms["before"] != pair["before"] or terms["after"][:len(pair["after"])] != pair["after"]:
+                    errors.append(f"Missing or inconsistent consolidated terms for {source}")
+            report["approved_aliases"] = len(aliases)
             if verify_ratings:
                 for pk, delta in ratings.items():
                     for field in ("rating_overall", "rating_reviews_count"):
@@ -250,6 +266,19 @@ class Command(BaseCommand):
                 if any(report["rating_mismatches"].values()):
                     errors.append("Rating reconciliation failed.")
         report["statistics"] = {label: len(rows) for label, rows in current.items()}
+        redirects = {}
+        for pk, row in current["courses.Course"].items():
+            target = row["merged_into_id"]
+            if target:
+                other = current["courses.Course"].get(target)
+                if (not other or other["merged_into_id"] or other["subject_code"] != row["subject_code"]
+                        or any(term not in other["terms"] for term in row["terms"])):
+                    errors.append(f"Invalid alias or missing course terms for {pk}")
+                redirects[pk] = target
+        for label in ("courses.CourseReview", "courses.CourseVote"):
+            if any(row["course_id"] in redirects for row in current[label].values()):
+                errors.append(f"Archived offering has {label} activity")
+        report["active_courses"] = len(current["courses.Course"]) - len(redirects)
         report["snapshot_sha256"] = digest(current)
         if options["snapshot_out"]:
             path = Path(options["snapshot_out"])
@@ -297,6 +326,8 @@ class Command(BaseCommand):
                     if fields:
                         changed[object_id] = fields
                     unexpected = set(fields) - allowed.get(label, set())
+                    if label == "courses.Course" and object_id in aliases:
+                        unexpected.discard("merged_into_id")
                     if label == "teachers.Teacher" and object_id in ratings:
                         unexpected.difference_update(("rating_overall", "rating_reviews_count"))
                     if label == "teachers.Teacher" and ("teachers.teacher", object_id, "department") in ownership:
@@ -350,7 +381,9 @@ class Command(BaseCommand):
         ):
             query = model.objects.using(database).all()
             if model is Course:
-                query = query.prefetch_related("teachers")
+                query = query.prefetch_related(teacher_summaries())
+            else:
+                query = query.with_roster_source()
             expected = {}
             for obj in query.iterator(chunk_size=500):
                 body = serializer(obj, context={"include_user_vote": False, "include_user_review": False, "include_other_teachers": False}).data
@@ -383,6 +416,11 @@ class Command(BaseCommand):
             if seen != set(expected):
                 errors.append(f"{endpoint} pagination coverage missing={len(set(expected)-seen)}")
             sample_ids = sorted(expected)[:3]
+            if model is Course:
+                for old, target in redirects.items():
+                    detail = fetch(base + endpoint + "/" + old + "/")
+                    compare_fields(detail, expected[target], f"course alias {old}", errors)
+                report["aliases_checked"] = len(redirects)
             for object_id in sample_ids:
                 detail = fetch(base + endpoint + "/" + object_id + "/")
                 compare_fields(detail, expected[object_id], f"{endpoint} detail {object_id}", errors)

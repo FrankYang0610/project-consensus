@@ -10,7 +10,7 @@ from core.catalog_sync import (
 )
 from core.models import CatalogSyncRun
 from teachers.models import Teacher, TeacherAppointmentEvidence, TeacherSourceBinding
-from teachers.services.teacher_release import CONTEXT, catalog_guard, owner_index, owner_key
+from teachers.services.teacher_release import CONTEXT, catalog_guard, owner_index, owner_key, verify_directory_creations
 from teachers.services.teacher_source import TeacherSyncError, name_tokens
 from teachers.services.teacher_sync import _teacher_identifiers, write_teacher_plan
 from teachers.services.teachers_stats import invalidate_teacher_directory
@@ -90,6 +90,10 @@ def _plan_sources(matched, owners, namespace, sha, database):
             relation, context = entry["relation_key"], entry["context_digest"]
             allowed[relation].add(pk)
             bound = stored.get((relation, context))
+            if not bound and entry.get("requires_existing"):
+                raise TeacherSyncError(f"Missing required source binding for {pk}")
+            if any((bound.pk, digest) not in observed for digest in entry.get("required_observations", ())):
+                raise TeacherSyncError(f"Missing required appointment evidence for {pk}")
             evidence = _evidence(entry, owners)
             if bound:
                 if str(bound.teacher_id) != pk or bound.evidence != evidence:
@@ -111,6 +115,7 @@ def _plan_sources(matched, owners, namespace, sha, database):
 
 def _plan(data, sha, teachers, database):
     matched, owners = _resolve(teachers, data)
+    verify_directory_creations(matched, database)
     bindings, observations, ids = _plan_sources(matched, owners, data["namespace"], sha, database)
     profiles, departments = [], []
     updated = set()

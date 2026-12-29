@@ -3,6 +3,21 @@ from __future__ import annotations
 import uuid
 from django.db import models
 from django.contrib.postgres.indexes import GinIndex
+from django.db.models.functions import Cast
+
+
+class TeacherQuerySet(models.QuerySet):
+    def with_roster_source(self):
+        """Flag only explicit timetable creations without a later directory binding."""
+        from core.models import CatalogSyncChange
+
+        creation = CatalogSyncChange.objects.filter(
+            model_label="teachers.teacher", object_id=Cast(models.OuterRef("pk"), models.CharField()),
+            before={}, run__status="applied", run__kind__in=("course_history", "courses"),
+            evidence__source__kind="roster",
+        )
+        linked = TeacherSourceBinding.objects.filter(teacher_id=models.OuterRef("pk"))
+        return self.annotate(roster_only=models.Exists(creation) & ~models.Exists(linked))
 
 
 class Teacher(models.Model):
@@ -11,6 +26,8 @@ class Teacher(models.Model):
     Fields mirror the frontend expectations where reasonable.
     Rating metrics are stored as flattened fields for simplicity.
     """
+
+    objects = TeacherQuerySet.as_manager()
 
     class Grading(models.TextChoices):
         LENIENT = "lenient", "lenient"
