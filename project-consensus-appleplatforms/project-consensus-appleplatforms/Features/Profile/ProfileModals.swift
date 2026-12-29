@@ -179,8 +179,11 @@ struct ChangePasswordSheet: View {
 
                 Section {
                     SecureField(l10n.t("auth.currentPassword"), text: $currentPassword)
+                        .textContentType(.password)
                     SecureField(l10n.t("auth.newPassword"), text: $newPassword)
+                        .textContentType(.newPassword)
                     SecureField(l10n.t("auth.confirmPassword"), text: $confirmPassword)
+                        .textContentType(.newPassword)
                 }
             }
             .formStyle(.grouped)
@@ -204,19 +207,32 @@ struct ChangePasswordSheet: View {
                     .disabled(currentPassword.isEmpty || newPassword.isEmpty || confirmPassword.isEmpty || isSubmitting)
                 }
             }
+            .onDisappear { clearSensitiveFields() }
         }
     }
 
     private func submit() async {
+        guard newPassword == confirmPassword else {
+            errorMessage = l10n.t("backend.validation.password.mismatch")
+            return
+        }
         isSubmitting = true
         errorMessage = nil
         do {
             try await auth.changePassword(current: currentPassword, new: newPassword, confirm: confirmPassword)
+            clearSensitiveFields()
+            await auth.refreshCurrentUser()
             auth.showToast(l10n.t("auth.passwordChanged"))
             dismiss()
         } catch {
             errorMessage = error.localizedDescription
         }
         isSubmitting = false
+    }
+
+    private func clearSensitiveFields() {
+        currentPassword = ""
+        newPassword = ""
+        confirmPassword = ""
     }
 }

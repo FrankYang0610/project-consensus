@@ -22,14 +22,12 @@ struct LoginFormView: View {
                 TextField(l10n.t("auth.usernameOrEmail"), text: $usernameOrEmail)
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
-                    .textContentType(.username)
                     #endif
+                    .textContentType(.username)
                     .autocorrectionDisabled()
 
                 SecureField(l10n.t("auth.password"), text: $password)
-                    #if os(iOS)
                     .textContentType(.password)
-                    #endif
                     .onSubmit { Task { await submit() } }
             } header: {
                 Text(l10n.t("auth.welcomeBack"))
@@ -58,6 +56,7 @@ struct LoginFormView: View {
         }
         .formStyle(.grouped)
         .scrollEdgeEffectStyle(.soft, for: .all)
+        .onDisappear { password = "" }
     }
 
     private func submit() async {
@@ -65,6 +64,7 @@ struct LoginFormView: View {
         errorMessage = nil
         do {
             try await auth.login(usernameOrEmail: usernameOrEmail, password: password)
+            password = ""
         } catch {
             errorMessage = error.localizedDescription
         }

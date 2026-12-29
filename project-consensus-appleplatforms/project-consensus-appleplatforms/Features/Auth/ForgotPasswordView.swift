@@ -42,6 +42,7 @@ struct ForgotPasswordView: View {
                     .keyboardType(.emailAddress)
                     .textInputAutocapitalization(.never)
                     #endif
+                    .textContentType(.emailAddress)
                     .autocorrectionDisabled()
 
                 Button {
@@ -70,16 +71,33 @@ struct ForgotPasswordView: View {
                         #if os(iOS)
                         .textInputAutocapitalization(.never)
                         #endif
+                        .textContentType(.URL)
                         .autocorrectionDisabled()
                         .onChange(of: resetLinkInput) { _, urlStr in
                             parseResetURL(urlStr)
                         }
 
-                    TextField("UID", text: $uid).autocorrectionDisabled()
-                    TextField("Token", text: $token).autocorrectionDisabled()
-                    TextField("Session ID", text: $sessionId).autocorrectionDisabled()
+                    TextField("UID", text: $uid)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .autocorrectionDisabled()
+                    SecureField("Token", text: $token)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .textContentType(.oneTimeCode)
+                        .autocorrectionDisabled()
+                    SecureField("Session ID", text: $sessionId)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .textContentType(.oneTimeCode)
+                        .autocorrectionDisabled()
                     SecureField(l10n.t("auth.newPassword"), text: $newPassword)
+                        .textContentType(.newPassword)
                     SecureField(l10n.t("auth.confirmPassword"), text: $confirmPassword)
+                        .textContentType(.newPassword)
 
                     Button {
                         Task { await confirmReset() }
@@ -94,12 +112,20 @@ struct ForgotPasswordView: View {
                         }
                         .frame(maxWidth: .infinity)
                     }
-                    .disabled(uid.isEmpty || token.isEmpty || sessionId.isEmpty || newPassword.isEmpty || isConfirming)
+                    .disabled(
+                        uid.isEmpty ||
+                        token.isEmpty ||
+                        sessionId.isEmpty ||
+                        newPassword.isEmpty ||
+                        confirmPassword.isEmpty ||
+                        isConfirming
+                    )
                 }
             }
         }
         .formStyle(.grouped)
         .scrollEdgeEffectStyle(.soft, for: .all)
+        .onDisappear { clearSensitiveFields() }
     }
 
     private func parseResetURL(_ raw: String) {
@@ -144,6 +170,10 @@ struct ForgotPasswordView: View {
     }
 
     private func confirmReset() async {
+        guard newPassword == confirmPassword else {
+            errorMessage = l10n.t("backend.validation.password.mismatch")
+            return
+        }
         isConfirming = true
         errorMessage = nil
         infoMessage = nil
@@ -155,11 +185,21 @@ struct ForgotPasswordView: View {
                 newPassword: newPassword,
                 confirmPassword: confirmPassword
             )
+            clearSensitiveFields()
             auth.showToast(l10n.localizeBackendMessage(msg ?? "passwordReset.success"))
             onResetSucceeded()
         } catch {
             errorMessage = error.localizedDescription
         }
         isConfirming = false
+    }
+
+    private func clearSensitiveFields() {
+        resetLinkInput = ""
+        uid = ""
+        token = ""
+        sessionId = ""
+        newPassword = ""
+        confirmPassword = ""
     }
 }

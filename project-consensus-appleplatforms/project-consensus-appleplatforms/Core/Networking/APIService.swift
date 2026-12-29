@@ -18,10 +18,14 @@ final class APIService {
     private let encoder: JSONEncoder
 
     private init() {
-        let config = URLSessionConfiguration.default
+        // Use an ephemeral URLSession configuration so neither HTTP responses (Cache.db)
+        // nor session cookies (Cookies.binarycookies) are written to plaintext disk files.
+        // Session cookies are explicitly persisted in the system Keychain instead.
+        let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = true
         config.httpCookieAcceptPolicy = .always
-        config.httpCookieStorage = .shared
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
 
         session = URLSession(configuration: config)
 
@@ -33,6 +37,44 @@ final class APIService {
         // request payloads match Django serializers verbatim.
         encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .useDefaultKeys
+
+        restorePersistedCookies()
+    }
+
+    // MARK: - Keychain Cookie Persistence
+
+    private func restorePersistedCookies() {
+        guard let storage = session.configuration.httpCookieStorage else { return }
+
+        var cookies = KeychainSessionStore.loadCookies()
+
+        // One-time seamless migration from legacy HTTPCookieStorage.shared on disk.
+        if cookies.isEmpty {
+            let sharedStorage = HTTPCookieStorage.shared
+            var migrated: [HTTPCookie] = []
+            for origin in [apiOrigin, webOrigin] {
+                guard let url = URL(string: origin),
+                      let existing = sharedStorage.cookies(for: url) else { continue }
+                migrated.append(contentsOf: existing)
+                for cookie in existing {
+                    sharedStorage.deleteCookie(cookie)
+                }
+            }
+            if !migrated.isEmpty {
+                KeychainSessionStore.save(cookies: migrated)
+                cookies = migrated
+            }
+        }
+
+        for cookie in cookies {
+            storage.setCookie(cookie)
+        }
+    }
+
+    private func persistCookiesIfUpdated(from response: HTTPURLResponse) {
+        guard response.value(forHTTPHeaderField: "Set-Cookie") != nil,
+              let cookies = session.configuration.httpCookieStorage?.cookies else { return }
+        KeychainSessionStore.save(cookies: cookies)
     }
 
     // MARK: - CSRF
@@ -60,6 +102,8 @@ final class APIService {
             )
         }
 
+        persistCookiesIfUpdated(from: httpResponse)
+
         if let cookieToken = csrfToken(for: url), !cookieToken.isEmpty {
             return cookieToken
         }
@@ -73,11 +117,20 @@ final class APIService {
     }
 
     func clearCookies() {
-        guard let url = URL(string: apiOrigin),
-              let cookies = session.configuration.httpCookieStorage?.cookies(for: url) else { return }
-        for cookie in cookies {
-            session.configuration.httpCookieStorage?.deleteCookie(cookie)
+        if let storage = session.configuration.httpCookieStorage,
+           let cookies = storage.cookies {
+            for cookie in cookies {
+                storage.deleteCookie(cookie)
+            }
         }
+        for origin in [apiOrigin, webOrigin] {
+            guard let url = URL(string: origin),
+                  let cookies = HTTPCookieStorage.shared.cookies(for: url) else { continue }
+            for cookie in cookies {
+                HTTPCookieStorage.shared.deleteCookie(cookie)
+            }
+        }
+        KeychainSessionStore.clear()
     }
 
     // MARK: - Public Request Methods
@@ -171,6 +224,7 @@ final class APIService {
             throw APIError.httpError(statusCode: -1, message: nil, data: data)
         }
 
+        persistCookiesIfUpdated(from: httpResponse)
         try mapHTTPErrors(statusCode: httpResponse.statusCode, data: data)
 
         struct UploadResponse: Decodable { let url: String }
@@ -230,6 +284,8 @@ final class APIService {
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIError.httpError(statusCode: -1, message: nil, data: nil)
         }
+
+        persistCookiesIfUpdated(from: httpResponse)
 
         if httpResponse.statusCode == 403, method != .get, !retryingCSRF,
            let bodyText = String(data: data, encoding: .utf8),

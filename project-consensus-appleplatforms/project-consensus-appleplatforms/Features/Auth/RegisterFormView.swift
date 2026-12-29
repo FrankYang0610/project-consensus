@@ -50,8 +50,8 @@ struct RegisterFormView: View {
                 TextField(l10n.t("auth.username"), text: $username)
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
-                    .textContentType(.username)
                     #endif
+                    .textContentType(.username)
                     .autocorrectionDisabled()
 
                 TextField(l10n.t("auth.nickname"), text: $nickname)
@@ -63,8 +63,8 @@ struct RegisterFormView: View {
                         #if os(iOS)
                         .keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never)
-                        .textContentType(.emailAddress)
                         #endif
+                        .textContentType(.emailAddress)
                         .autocorrectionDisabled()
 
                     if hasEmail {
@@ -90,21 +90,17 @@ struct RegisterFormView: View {
                     TextField(l10n.t("auth.verificationCode"), text: $verificationCode)
                         #if os(iOS)
                         .keyboardType(.numberPad)
-                        .textContentType(.oneTimeCode)
                         #endif
+                        .textContentType(.oneTimeCode)
                 }
             }
 
             Section(l10n.t("auth.password")) {
                 SecureField(l10n.t("auth.password"), text: $password)
-                    #if os(iOS)
                     .textContentType(.newPassword)
-                    #endif
 
                 SecureField(l10n.t("auth.confirmPassword"), text: $confirmPassword)
-                    #if os(iOS)
                     .textContentType(.newPassword)
-                    #endif
             }
 
             Section {
@@ -130,7 +126,10 @@ struct RegisterFormView: View {
         }
         .formStyle(.grouped)
         .scrollEdgeEffectStyle(.soft, for: .all)
-        .onDisappear { countdownTask?.cancel() }
+        .onDisappear {
+            countdownTask?.cancel()
+            clearSensitiveFields()
+        }
     }
 
     private func sendCode() async {
@@ -173,9 +172,16 @@ struct RegisterFormView: View {
                 verificationCode: verificationCode,
                 password: password
             )
+            clearSensitiveFields()
         } catch {
             errorMessage = error.localizedDescription
         }
         isSubmitting = false
+    }
+
+    private func clearSensitiveFields() {
+        password = ""
+        confirmPassword = ""
+        verificationCode = ""
     }
 }
