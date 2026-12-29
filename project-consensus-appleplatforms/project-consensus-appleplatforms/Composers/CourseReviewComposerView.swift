@@ -44,6 +44,7 @@ struct CourseReviewComposerView: View {
         self.initialEditableContent = editableContent
 
         _onlyText = State(initialValue: existingReview?.onlyText ?? false)
+        // Text-only reviews come back with overallRating == 0; fall back to 8.0 so the 1.0...10.0 slider stays in bounds if scoring is enabled.
         let initialRating = existingReview?.overallRating ?? 8.0
         _overallRating = State(initialValue: initialRating >= 1.0 ? min(10.0, initialRating) : 8.0)
         _difficulty = State(initialValue: existingReview?.attributes?.difficulty ?? "medium")

@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		5FA100012F63208000EE1A16 /* NukeUI in Frameworks */ = {isa = PBXBuildFile; productRef = 5FA100112F63208000EE1A16 /* NukeUI */; };
 		5FA100022F63208000EE1A16 /* SwiftSoup in Frameworks */ = {isa = PBXBuildFile; productRef = 5FA100122F63208000EE1A16 /* SwiftSoup */; };
+		5FA100032F63208000EE1A16 /* Markdown in Frameworks */ = {isa = PBXBuildFile; productRef = 5FA100132F63208000EE1A16 /* Markdown */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -30,6 +31,7 @@
 			files = (
 				5FA100012F63208000EE1A16 /* NukeUI in Frameworks */,
 				5FA100022F63208000EE1A16 /* SwiftSoup in Frameworks */,
+				5FA100032F63208000EE1A16 /* Markdown in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -74,6 +76,7 @@
 			packageProductDependencies = (
 				5FA100112F63208000EE1A16 /* NukeUI */,
 				5FA100122F63208000EE1A16 /* SwiftSoup */,
+				5FA100132F63208000EE1A16 /* Markdown */,
 			);
 			productName = "project-consensus-appleplatforms";
 			productReference = 5FF667FB2F63207F00EE1A16 /* polyu.life.app */;
@@ -108,6 +111,7 @@
 			packageReferences = (
 				5FA100212F63208000EE1A16 /* XCRemoteSwiftPackageReference "Nuke" */,
 				5FA100222F63208000EE1A16 /* XCRemoteSwiftPackageReference "SwiftSoup" */,
+				5FA100232F63208000EE1A16 /* XCRemoteSwiftPackageReference "swift-markdown" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 5FF667FC2F63207F00EE1A16 /* Products */;
@@ -410,6 +414,14 @@
 				minimumVersion = 2.7.5;
 			};
 		};
+		5FA100232F63208000EE1A16 /* XCRemoteSwiftPackageReference "swift-markdown" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/swiftlang/swift-markdown";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 0.9.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -422,6 +434,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 5FA100222F63208000EE1A16 /* XCRemoteSwiftPackageReference "SwiftSoup" */;
 			productName = SwiftSoup;
+		};
+		5FA100132F63208000EE1A16 /* Markdown */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 5FA100232F63208000EE1A16 /* XCRemoteSwiftPackageReference "swift-markdown" */;
+			productName = Markdown;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

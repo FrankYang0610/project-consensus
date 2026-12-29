@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import SwiftSoup
+import Markdown
 
 // MARK: - Plain Text Helper (powered by SwiftSoup DOM parser)
 
@@ -17,114 +18,32 @@ func htmlToPlainText(_ html: String) -> String {
     }
 }
 
-// MARK: - Composer Markdown <-> HTML Conversion
+// MARK: - Composer Markdown <-> HTML Conversion (powered by swiftlang/swift-markdown & SwiftSoup)
 
+/// Converts Markdown / plain composer text to clean HTML using Apple's `swift-markdown` (`cmark-gfm`).
 func composerTextToHTML(_ raw: String) -> String {
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     if trimmed.isEmpty { return "" }
-    if trimmed.contains("<p>") || trimmed.contains("<img ") || trimmed.contains("<ul>") || trimmed.contains("<ol>") {
-        return trimmed
-    }
-
-    let lines = trimmed.components(separatedBy: .newlines)
-    var htmlBlocks: [String] = []
-    var currentListItems: [String] = []
-
-    func flushList() {
-        if !currentListItems.isEmpty {
-            let items = currentListItems.map { "<li>\($0)</li>" }.joined()
-            htmlBlocks.append("<ul>\(items)</ul>")
-            currentListItems.removeAll()
-        }
-    }
-
-    for line in lines {
-        let stripped = line.trimmingCharacters(in: .whitespaces)
-        if stripped.isEmpty {
-            flushList()
-            continue
-        }
-        if stripped.hasPrefix("- ") || stripped.hasPrefix("* ") {
-            currentListItems.append(formatInlineMarkdownToHTML(String(stripped.dropFirst(2))))
-        } else if stripped.hasPrefix("> ") {
-            flushList()
-            htmlBlocks.append("<blockquote><p>\(formatInlineMarkdownToHTML(String(stripped.dropFirst(2))))</p></blockquote>")
-        } else if stripped.hasPrefix("### ") {
-            flushList()
-            htmlBlocks.append("<h3>\(formatInlineMarkdownToHTML(String(stripped.dropFirst(4))))</h3>")
-        } else if stripped.hasPrefix("## ") {
-            flushList()
-            htmlBlocks.append("<h2>\(formatInlineMarkdownToHTML(String(stripped.dropFirst(3))))</h2>")
-        } else if stripped.hasPrefix("# ") {
-            flushList()
-            htmlBlocks.append("<h1>\(formatInlineMarkdownToHTML(String(stripped.dropFirst(2))))</h1>")
-        } else {
-            flushList()
-            htmlBlocks.append("<p>\(formatInlineMarkdownToHTML(stripped))</p>")
-        }
-    }
-    flushList()
-    return htmlBlocks.joined()
+    return HTMLFormatter.format(trimmed).trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
-private let markdownEscapeTokens: [(escaped: String, token: String, literalHTML: String)] = [
-    ("\\\\", "\u{E000}", "\\"),
-    ("\\*", "\u{E001}", "*"),
-    ("\\`", "\u{E002}", "`"),
-    ("\\[", "\u{E003}", "["),
-    ("\\]", "\u{E004}", "]"),
-    ("\\!", "\u{E005}", "!"),
-    ("\\#", "\u{E006}", "#"),
-    ("\\>", "\u{E007}", "&gt;"),
-    ("\\-", "\u{E008}", "-")
-]
-
+/// Escapes CommonMark punctuation in plain text nodes when exporting saved HTML back into the editor
+/// so literal characters like `2*3*4` or `foo_bar_baz` round-trip safely through `swift-markdown`.
 private func escapeMarkdownText(_ text: String, escapeLineStart: Bool = false) -> String {
     var out = text
         .replacingOccurrences(of: "\\", with: "\\\\")
         .replacingOccurrences(of: "*", with: "\\*")
+        .replacingOccurrences(of: "_", with: "\\_")
+        .replacingOccurrences(of: "~", with: "\\~")
         .replacingOccurrences(of: "`", with: "\\`")
         .replacingOccurrences(of: "[", with: "\\[")
         .replacingOccurrences(of: "]", with: "\\]")
     if escapeLineStart {
-        if out.hasPrefix("#") {
-            out = "\\" + out
-        } else if out.hasPrefix(">") {
-            out = "\\" + out
-        } else if out.hasPrefix("- ") {
+        if out.hasPrefix("#") || out.hasPrefix(">") || out.hasPrefix("- ") || out.hasPrefix("+ ") {
             out = "\\" + out
         }
     }
     return out
-}
-
-private func formatInlineMarkdownToHTML(_ text: String) -> String {
-    var protected = text
-    for entry in markdownEscapeTokens {
-        protected = protected.replacingOccurrences(of: entry.escaped, with: entry.token)
-    }
-
-    var result = Entities.escape(protected)
-    if let imgRegex = try? NSRegularExpression(pattern: "!\\[([^\\]]*)\\]\\((https?://[^\\s)]+)\\)") {
-        result = imgRegex.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result), withTemplate: "<img src=\"$2\" alt=\"$1\">")
-    }
-    if let linkRegex = try? NSRegularExpression(pattern: "\\[([^\\]]+)\\]\\((https?://[^\\s)]+)\\)") {
-        result = linkRegex.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result), withTemplate: "<a href=\"$2\">$1</a>")
-    }
-    if let boldRegex = try? NSRegularExpression(pattern: "\\*\\*(.+?)\\*\\*") {
-        result = boldRegex.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result), withTemplate: "<strong>$1</strong>")
-    }
-    if let italicRegex = try? NSRegularExpression(pattern: "(?<!\\*)\\*(?!\\*)(.+?)(?<!\\*)\\*(?!\\*)") {
-        result = italicRegex.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result), withTemplate: "<em>$1</em>")
-    }
-    if let codeRegex = try? NSRegularExpression(pattern: "`([^`]+)`") {
-        result = codeRegex.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result), withTemplate: "<code>$1</code>")
-    }
-
-    for entry in markdownEscapeTokens {
-        result = result.replacingOccurrences(of: entry.token, with: entry.literalHTML)
-    }
-    return result
 }
 
 /// Converts stored HTML back into clean editable Markdown using SwiftSoup DOM traversal.
