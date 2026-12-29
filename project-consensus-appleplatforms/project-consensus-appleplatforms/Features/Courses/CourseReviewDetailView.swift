@@ -280,15 +280,28 @@ struct CourseReviewDetailView: View {
             } else {
                 VStack(spacing: 10) {
                     ForEach(replies) { reply in
-                        replyRow(reply)
-                            .overlay {
-                                if highlightedReplyId == reply.id {
-                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                        .strokeBorder(Color.accentColor.opacity(0.65), lineWidth: 2)
-                                        .transition(.opacity)
-                                }
+                        CourseReviewReplyCard(
+                            reply: reply,
+                            replyToDisplayName: replyToName(reply),
+                            translatedContent: translatedReplies[reply.id],
+                            isTranslating: translatingReplyIds.contains(reply.id),
+                            onToggleLike: {
+                                auth.requireAuth { Task { await toggleLikeReply(reply) } }
+                            },
+                            onReply: { replyingTo = reply },
+                            onToggleTranslate: { Task { await toggleTranslateReply(reply) } },
+                            onDelete: auth.isOwnContent(authorId: reply.author?.id) ? {
+                                replyPendingDelete = reply
+                            } : nil
+                        )
+                        .overlay {
+                            if highlightedReplyId == reply.id {
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .strokeBorder(Color.accentColor.opacity(0.65), lineWidth: 2)
+                                    .transition(.opacity)
                             }
-                            .id("reply-\(reply.id)")
+                        }
+                        .id("reply-\(reply.id)")
                     }
                     if hasMoreReplies {
                         Button {
@@ -310,101 +323,10 @@ struct CourseReviewDetailView: View {
         }
     }
 
-    private func replyRow(_ reply: CourseReviewReply) -> some View {
-        let authorName = reply.safeIsAnonymous ? l10n.t("common.anonymous") : (reply.author?.name ?? l10n.t("common.anonymous"))
-        let targetName: String? = reply.replyTo.flatMap { targetId in
-            replies.first(where: { $0.id == targetId }).map {
-                $0.safeIsAnonymous ? l10n.t("common.anonymous") : ($0.author?.name ?? l10n.t("common.anonymous"))
-            }
-        }
-        let translated = translatedReplies[reply.id]
-
-        return LiquidCard(cornerRadius: 16, padding: 12) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    if !reply.safeIsAnonymous, let authorId = reply.author?.id, !authorId.isEmpty {
-                        NavigationLink {
-                            PublicUserProfileView(userId: authorId)
-                        } label: {
-                            LiquidAvatarView(urlString: reply.author?.avatarUrl, name: authorName, isAnonymous: false, size: 28)
-                        }
-                        .buttonStyle(.plain)
-                    } else {
-                        LiquidAvatarView(urlString: reply.author?.avatarUrl, name: authorName, isAnonymous: reply.safeIsAnonymous, size: 28)
-                    }
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 4) {
-                            Text(authorName).font(.subheadline.weight(.semibold))
-                            if let targetName {
-                                Text(l10n.t("reviews.repliesTo"))
-                                    .font(.caption2)
-                                    .foregroundStyle(.tertiary)
-                                Text(targetName)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        Text(ConsensusDateFormatter.relative(reply.createdAt))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-
-                    Menu {
-                        Button {
-                            replyingTo = reply
-                        } label: {
-                            Label(l10n.t("reviews.replyingTo"), systemImage: "arrowshape.turn.up.left")
-                        }
-                        Button {
-                            Task { await toggleTranslateReply(reply) }
-                        } label: {
-                            Label(translated == nil ? l10n.t("common.translate") : l10n.t("common.showOriginal"), systemImage: "translate")
-                        }
-                        if auth.isOwnContent(authorId: reply.author?.id) {
-                            Divider()
-                            Button(role: .destructive) {
-                                replyPendingDelete = reply
-                            } label: {
-                                Label(l10n.t("common.delete"), systemImage: "trash")
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .frame(width: 28, height: 28)
-                    }
-                }
-
-                RichTextView(html: translated ?? reply.content, font: .subheadline)
-
-                HStack(spacing: 12) {
-                    Button {
-                        auth.requireAuth { Task { await toggleLikeReply(reply) } }
-                    } label: {
-                        Label("\(reply.likes)", systemImage: reply.safeIsLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(reply.safeIsLiked ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        replyingTo = reply
-                    } label: {
-                        Label(l10n.t("reviews.replyingTo"), systemImage: "arrowshape.turn.up.left")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-
-                    if translatingReplyIds.contains(reply.id) {
-                        ProgressView().controlSize(.mini)
-                    }
-                    Spacer()
-                }
-            }
+    private func replyToName(_ reply: CourseReviewReply) -> String? {
+        guard let targetId = reply.replyTo else { return nil }
+        return replies.first(where: { $0.id == targetId }).map {
+            $0.safeIsAnonymous ? l10n.t("common.anonymous") : ($0.author?.name ?? l10n.t("common.anonymous"))
         }
     }
 
@@ -452,22 +374,14 @@ struct CourseReviewDetailView: View {
         isLoadingReplies = true
         repliesError = nil
         do {
-            var page = 1
-            var collected: [CourseReviewReply] = []
-            var nextAvailable = false
-            for _ in 0..<5 {
-                let response: PaginatedResponse<CourseReviewReply> = try await APIService.shared.get(
-                    "/replies/",
-                    queryItems: ["review": review.id, "page": "\(page)", "page_size": "20"]
-                )
-                collected.append(contentsOf: response.results.filter { !$0.safeIsDeleted })
-                nextAvailable = response.next != nil
-                if !collected.isEmpty || !nextAvailable { break }
-                page += 1
-            }
-            replies = collected
-            hasMoreReplies = nextAvailable
-            currentPage = page
+            let result: FilteredPageResult<CourseReviewReply> = try await fetchVisiblePages(
+                path: "/replies/",
+                baseQuery: ["review": review.id],
+                startPage: 1
+            ) { !$0.safeIsDeleted }
+            replies = result.items
+            hasMoreReplies = result.hasMore
+            currentPage = result.lastPageLoaded
         } catch {
             repliesError = error.localizedDescription
         }
@@ -477,25 +391,16 @@ struct CourseReviewDetailView: View {
     private func loadMoreReplies() async {
         guard hasMoreReplies, !isLoadingReplies else { return }
         isLoadingReplies = true
-        var page = currentPage + 1
+        let existingIds = Set(replies.map(\.id))
         do {
-            let existingIds = Set(replies.map(\.id))
-            var appended: [CourseReviewReply] = []
-            var nextAvailable = false
-            for _ in 0..<5 {
-                let response: PaginatedResponse<CourseReviewReply> = try await APIService.shared.get(
-                    "/replies/",
-                    queryItems: ["review": review.id, "page": "\(page)", "page_size": "20"]
-                )
-                let visible = response.results.filter { !$0.safeIsDeleted && !existingIds.contains($0.id) }
-                appended.append(contentsOf: visible)
-                nextAvailable = response.next != nil
-                if !appended.isEmpty || !nextAvailable { break }
-                page += 1
-            }
-            replies.append(contentsOf: appended)
-            hasMoreReplies = nextAvailable
-            currentPage = page
+            let result: FilteredPageResult<CourseReviewReply> = try await fetchVisiblePages(
+                path: "/replies/",
+                baseQuery: ["review": review.id],
+                startPage: currentPage + 1
+            ) { !$0.safeIsDeleted && !existingIds.contains($0.id) }
+            replies.append(contentsOf: result.items)
+            hasMoreReplies = result.hasMore
+            currentPage = result.lastPageLoaded
         } catch {}
         isLoadingReplies = false
     }

@@ -189,27 +189,29 @@ struct TeacherDetailsView: View {
     // MARK: - About
 
     private func aboutCard(_ teacher: Teacher) -> some View {
-        let sections: [(String, String?)] = [
+        let sections: [(String, String)] = [
             (l10n.t("teachers.biography"), teacher.biography),
             (l10n.t("teachers.researchInterests"), teacher.researchInterests),
             (l10n.t("teachers.experience"), teacher.academicAndProfessionalExperience),
             (l10n.t("teachers.qualifications"), teacher.professionalQualifications)
-        ]
-        let nonEmpty = sections.filter { $0.1?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
+        ].compactMap { label, raw in
+            guard let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+            return (label, text)
+        }
 
         return LiquidSectionCard(title: l10n.t("teachers.about"), systemImage: "person.text.rectangle") {
-            if nonEmpty.isEmpty {
+            if sections.isEmpty {
                 Text(l10n.t("teachers.noBio"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else {
                 VStack(alignment: .leading, spacing: 14) {
-                    ForEach(nonEmpty, id: \.0) { label, content in
+                    ForEach(sections, id: \.0) { label, content in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(label)
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.tint)
-                            Text(content!)
+                            Text(content)
                                 .font(.subheadline)
                                 .foregroundStyle(.primary.opacity(0.88))
                                 .textSelection(.enabled)
@@ -290,9 +292,8 @@ struct TeacherDetailsView: View {
                                         .font(.subheadline.weight(.bold))
                                         .foregroundStyle(.tint)
                                     Spacer()
-                                    if let terms = course.terms, !terms.isEmpty {
-                                        let sorted = terms.sorted { $0.sortKey > $1.sortKey }
-                                        LiquidPill(text: sorted.first!.displayText, tint: .accentColor)
+                                    if let latestTerm = course.terms?.max(by: { $0.sortKey < $1.sortKey }) {
+                                        LiquidPill(text: latestTerm.displayText, tint: .accentColor)
                                     }
                                     Image(systemName: "chevron.right")
                                         .font(.caption2)

@@ -154,11 +154,34 @@ struct LiquidCard<Content: View>: View {
     }
 }
 
-struct LiquidSectionCard<Content: View>: View {
+struct LiquidSectionCard<Content: View, Trailing: View>: View {
     let title: String
     let systemImage: String
-    var trailing: AnyView? = nil
+    @ViewBuilder let trailing: () -> Trailing
     @ViewBuilder let content: () -> Content
+
+    init(
+        title: String,
+        systemImage: String,
+        @ViewBuilder trailing: @escaping () -> Trailing,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.title = title
+        self.systemImage = systemImage
+        self.trailing = trailing
+        self.content = content
+    }
+
+    init(
+        title: String,
+        systemImage: String,
+        @ViewBuilder content: @escaping () -> Content
+    ) where Trailing == EmptyView {
+        self.title = title
+        self.systemImage = systemImage
+        self.trailing = { EmptyView() }
+        self.content = content
+    }
 
     var body: some View {
         LiquidCard {
@@ -167,9 +190,7 @@ struct LiquidSectionCard<Content: View>: View {
                     Label(title, systemImage: systemImage)
                         .font(.headline)
                     Spacer()
-                    if let trailing {
-                        trailing
-                    }
+                    trailing()
                 }
                 content()
             }

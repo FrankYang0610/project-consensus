@@ -293,40 +293,39 @@ struct CourseDetailView: View {
     private var reviewsSection: some View {
         LiquidSectionCard(
             title: "\(l10n.t("courses.reviews")) (\(course.rating.reviewsCount))",
-            systemImage: "star.bubble",
-            trailing: AnyView(
-                HStack(spacing: 8) {
-                    Menu {
-                        Picker("", selection: $reviewSort) {
-                            ForEach(ReviewSortOption.allCases) { opt in
-                                Text(opt.label(l10n)).tag(opt)
-                            }
+            systemImage: "star.bubble"
+        ) {
+            HStack(spacing: 8) {
+                Menu {
+                    Picker("", selection: $reviewSort) {
+                        ForEach(ReviewSortOption.allCases) { opt in
+                            Text(opt.label(l10n)).tag(opt)
+                        }
+                    }
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(width: 32, height: 32)
+                        .liquidGlassCircle(interactive: true)
+                }
+
+                if course.userHasReview != true {
+                    Button {
+                        auth.requireAuth {
+                            showReviewComposer = true
                         }
                     } label: {
-                        Image(systemName: "arrow.up.arrow.down")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(width: 32, height: 32)
-                            .liquidGlassCircle(interactive: true)
+                        Label(l10n.t("reviews.writeReview"), systemImage: "square.and.pencil")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .liquidGlassCapsule(tint: .accentColor, interactive: true)
                     }
-
-                    if course.userHasReview != true {
-                        Button {
-                            auth.requireAuth {
-                                showReviewComposer = true
-                            }
-                        } label: {
-                            Label(l10n.t("reviews.writeReview"), systemImage: "square.and.pencil")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .liquidGlassCapsule(tint: .accentColor, interactive: true)
-                        }
-                        .buttonStyle(.plain)
-                    }
+                    .buttonStyle(.plain)
                 }
-            )
-        ) {
+            }
+        } content: {
             if course.userHasReview == true {
                 Label(l10n.t("reviews.alreadyReviewed"), systemImage: "checkmark.circle.fill")
                     .font(.caption.weight(.medium))

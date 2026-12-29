@@ -1,9 +1,8 @@
 import Foundation
 import SwiftUI
 import SwiftSoup
-import Markdown
 
-// MARK: - Plain Text Helper (powered by SwiftSoup DOM parser)
+// MARK: - Plain Text Summary (powered by SwiftSoup DOM)
 
 func htmlToPlainText(_ html: String) -> String {
     guard !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "" }
@@ -18,120 +17,7 @@ func htmlToPlainText(_ html: String) -> String {
     }
 }
 
-// MARK: - Composer Markdown <-> HTML Conversion (powered by swiftlang/swift-markdown & SwiftSoup)
-
-/// Converts Markdown / plain composer text to clean HTML using Apple's `swift-markdown` (`cmark-gfm`).
-func composerTextToHTML(_ raw: String) -> String {
-    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    if trimmed.isEmpty { return "" }
-    return HTMLFormatter.format(trimmed).trimmingCharacters(in: .whitespacesAndNewlines)
-}
-
-/// Escapes CommonMark punctuation in plain text nodes when exporting saved HTML back into the editor
-/// so literal characters like `2*3*4` or `foo_bar_baz` round-trip safely through `swift-markdown`.
-private func escapeMarkdownText(_ text: String, escapeLineStart: Bool = false) -> String {
-    var out = text
-        .replacingOccurrences(of: "\\", with: "\\\\")
-        .replacingOccurrences(of: "*", with: "\\*")
-        .replacingOccurrences(of: "_", with: "\\_")
-        .replacingOccurrences(of: "~", with: "\\~")
-        .replacingOccurrences(of: "`", with: "\\`")
-        .replacingOccurrences(of: "[", with: "\\[")
-        .replacingOccurrences(of: "]", with: "\\]")
-    if escapeLineStart {
-        if out.hasPrefix("#") || out.hasPrefix(">") || out.hasPrefix("- ") || out.hasPrefix("+ ") {
-            out = "\\" + out
-        }
-    }
-    return out
-}
-
-/// Converts stored HTML back into clean editable Markdown using SwiftSoup DOM traversal.
-func htmlToEditableMarkdown(_ html: String) -> String {
-    guard let body = try? SwiftSoup.parseBodyFragment(html).body() else {
-        return html
-    }
-    var lines: [String] = []
-    for node in body.getChildNodes() {
-        collectEditableMarkdown(node, into: &lines)
-    }
-    return lines
-        .joined(separator: "\n\n")
-        .replacingOccurrences(of: "\\n{3,}", with: "\n\n", options: .regularExpression)
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-}
-
-private func collectEditableMarkdown(_ node: Node, into lines: inout [String]) {
-    if let textNode = node as? TextNode {
-        let t = textNode.text().trimmingCharacters(in: .whitespacesAndNewlines)
-        if !t.isEmpty { lines.append(escapeMarkdownText(t, escapeLineStart: true)) }
-        return
-    }
-    guard let el = node as? Element else { return }
-    let tag = el.tagName().lowercased()
-    switch tag {
-    case "img":
-        if let src = try? el.attr("src"), src.hasPrefix("http") {
-            let alt = (try? el.attr("alt")) ?? "image"
-            lines.append("![\(alt.isEmpty ? "image" : alt)](\(src))")
-        }
-    case "figure":
-        for child in el.getChildNodes() {
-            collectEditableMarkdown(child, into: &lines)
-        }
-    case "ul", "ol":
-        let items = (try? el.select("> li").array()) ?? []
-        let rendered = items.compactMap { li -> String? in
-            let text = renderInlineMarkdown(li).trimmingCharacters(in: .whitespacesAndNewlines)
-            return text.isEmpty ? nil : "- \(text)"
-        }
-        if !rendered.isEmpty { lines.append(rendered.joined(separator: "\n")) }
-    case "blockquote":
-        let text = renderInlineMarkdown(el).trimmingCharacters(in: .whitespacesAndNewlines)
-        if !text.isEmpty { lines.append("> \(text)") }
-    case "h1", "h2", "h3":
-        let level = Int(String(tag.dropFirst())) ?? 2
-        let text = renderInlineMarkdown(el).trimmingCharacters(in: .whitespacesAndNewlines)
-        if !text.isEmpty { lines.append("\(String(repeating: "#", count: level)) \(text)") }
-    default:
-        let text = renderInlineMarkdown(el).trimmingCharacters(in: .whitespacesAndNewlines)
-        if !text.isEmpty {
-            let safe = (text.hasPrefix("#") || text.hasPrefix(">") || text.hasPrefix("- ")) ? "\\\(text)" : text
-            lines.append(safe)
-        }
-    }
-}
-
-private func renderInlineMarkdown(_ element: Element) -> String {
-    var out = ""
-    for node in element.getChildNodes() {
-        if let textNode = node as? TextNode {
-            out += escapeMarkdownText(textNode.getWholeText())
-        } else if let child = node as? Element {
-            let tag = child.tagName().lowercased()
-            switch tag {
-            case "br": out += "\n"
-            case "strong", "b": out += "**\(renderInlineMarkdown(child))**"
-            case "em", "i": out += "*\(renderInlineMarkdown(child))*"
-            case "code": out += "`\(renderInlineMarkdown(child))`"
-            case "a":
-                let href = (try? child.attr("href")) ?? ""
-                let label = renderInlineMarkdown(child)
-                out += href.hasPrefix("http") ? "[\(label)](\(href))" : label
-            case "img":
-                if let src = try? child.attr("src"), src.hasPrefix("http") {
-                    let alt = (try? child.attr("alt")) ?? "image"
-                    out += "\n![\(alt.isEmpty ? "image" : alt)](\(src))\n"
-                }
-            default:
-                out += renderInlineMarkdown(child)
-            }
-        }
-    }
-    return out
-}
-
-// MARK: - Structured HTML Block Parser (SwiftSoup DOM -> SwiftUI RichBlock)
+// MARK: - Structured HTML Block AST (SwiftSoup DOM -> SwiftUI RichBlock)
 
 enum RichBlock: Identifiable {
     case text(id: Int, attributed: AttributedString, style: TextBlockStyle)
@@ -245,7 +131,6 @@ enum HTMLBlockParser {
 
             case "p":
                 flushInlineBuffer()
-                // Paragraphs may contain inline <img> tags (common with CKEditor)
                 if let imgs = try? el.select("img"), !imgs.isEmpty() {
                     walkInlineWithImages(el.getChildNodes(), blocks: &blocks, nextID: &nextID)
                 } else {
