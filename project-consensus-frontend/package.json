@@ -11,7 +11,8 @@
     "start": "next start",
     "lint": "eslint --max-warnings=0",
     "typecheck": "tsc --noEmit --incremental false",
-    "test": "node --import tsx --test tests/*.test.ts"
+    "test": "node --import tsx --test tests/*.test.ts",
+    "test:routes": "node --no-require-module --test --test-timeout=30000 tests/rich-text-routes.test.mjs"
   },
   "dependencies": {
     "@ckeditor/ckeditor5-react": "^12.0.0",
