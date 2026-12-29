@@ -67,8 +67,44 @@ func composerTextToHTML(_ raw: String) -> String {
     return htmlBlocks.joined()
 }
 
+private let markdownEscapeTokens: [(escaped: String, token: String, literalHTML: String)] = [
+    ("\\\\", "\u{E000}", "\\"),
+    ("\\*", "\u{E001}", "*"),
+    ("\\`", "\u{E002}", "`"),
+    ("\\[", "\u{E003}", "["),
+    ("\\]", "\u{E004}", "]"),
+    ("\\!", "\u{E005}", "!"),
+    ("\\#", "\u{E006}", "#"),
+    ("\\>", "\u{E007}", "&gt;"),
+    ("\\-", "\u{E008}", "-")
+]
+
+private func escapeMarkdownText(_ text: String, escapeLineStart: Bool = false) -> String {
+    var out = text
+        .replacingOccurrences(of: "\\", with: "\\\\")
+        .replacingOccurrences(of: "*", with: "\\*")
+        .replacingOccurrences(of: "`", with: "\\`")
+        .replacingOccurrences(of: "[", with: "\\[")
+        .replacingOccurrences(of: "]", with: "\\]")
+    if escapeLineStart {
+        if out.hasPrefix("#") {
+            out = "\\" + out
+        } else if out.hasPrefix(">") {
+            out = "\\" + out
+        } else if out.hasPrefix("- ") {
+            out = "\\" + out
+        }
+    }
+    return out
+}
+
 private func formatInlineMarkdownToHTML(_ text: String) -> String {
-    var result = Entities.escape(text)
+    var protected = text
+    for entry in markdownEscapeTokens {
+        protected = protected.replacingOccurrences(of: entry.escaped, with: entry.token)
+    }
+
+    var result = Entities.escape(protected)
     if let imgRegex = try? NSRegularExpression(pattern: "!\\[([^\\]]*)\\]\\((https?://[^\\s)]+)\\)") {
         result = imgRegex.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result), withTemplate: "<img src=\"$2\" alt=\"$1\">")
     }
@@ -83,6 +119,10 @@ private func formatInlineMarkdownToHTML(_ text: String) -> String {
     }
     if let codeRegex = try? NSRegularExpression(pattern: "`([^`]+)`") {
         result = codeRegex.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result), withTemplate: "<code>$1</code>")
+    }
+
+    for entry in markdownEscapeTokens {
+        result = result.replacingOccurrences(of: entry.token, with: entry.literalHTML)
     }
     return result
 }
@@ -105,7 +145,7 @@ func htmlToEditableMarkdown(_ html: String) -> String {
 private func collectEditableMarkdown(_ node: Node, into lines: inout [String]) {
     if let textNode = node as? TextNode {
         let t = textNode.text().trimmingCharacters(in: .whitespacesAndNewlines)
-        if !t.isEmpty { lines.append(t) }
+        if !t.isEmpty { lines.append(escapeMarkdownText(t, escapeLineStart: true)) }
         return
     }
     guard let el = node as? Element else { return }
@@ -136,7 +176,10 @@ private func collectEditableMarkdown(_ node: Node, into lines: inout [String]) {
         if !text.isEmpty { lines.append("\(String(repeating: "#", count: level)) \(text)") }
     default:
         let text = renderInlineMarkdown(el).trimmingCharacters(in: .whitespacesAndNewlines)
-        if !text.isEmpty { lines.append(text) }
+        if !text.isEmpty {
+            let safe = (text.hasPrefix("#") || text.hasPrefix(">") || text.hasPrefix("- ")) ? "\\\(text)" : text
+            lines.append(safe)
+        }
     }
 }
 
@@ -144,7 +187,7 @@ private func renderInlineMarkdown(_ element: Element) -> String {
     var out = ""
     for node in element.getChildNodes() {
         if let textNode = node as? TextNode {
-            out += textNode.getWholeText()
+            out += escapeMarkdownText(textNode.getWholeText())
         } else if let child = node as? Element {
             let tag = child.tagName().lowercased()
             switch tag {

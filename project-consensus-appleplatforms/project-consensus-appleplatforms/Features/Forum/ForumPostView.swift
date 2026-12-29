@@ -273,7 +273,7 @@ struct ForumPostView: View {
                         .liquidButtonStyle()
                 }
                 .frame(maxWidth: .infinity)
-            } else if comments.isEmpty {
+            } else if comments.isEmpty && !hasMoreComments {
                 Text(l10n.t("forum.noComments"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -382,13 +382,23 @@ struct ForumPostView: View {
         isLoadingComments = true
         commentsError = nil
         do {
-            let response: PaginatedResponse<ForumPostComment> = try await APIService.shared.get(
-                "/forum/comments/",
-                queryItems: ["postId": post.id, "page": "1", "page_size": "20"]
-            )
-            comments = response.results.filter { !$0.safeIsDeleted }
-            hasMoreComments = response.next != nil
-            currentPage = 1
+            var page = 1
+            var collected: [ForumPostComment] = []
+            var nextAvailable = false
+            // Advance past pages consisting solely of deleted placeholders so later discussion stays reachable.
+            for _ in 0..<5 {
+                let response: PaginatedResponse<ForumPostComment> = try await APIService.shared.get(
+                    "/forum/comments/",
+                    queryItems: ["postId": post.id, "page": "\(page)", "page_size": "20"]
+                )
+                collected.append(contentsOf: response.results.filter { !$0.safeIsDeleted })
+                nextAvailable = response.next != nil
+                if !collected.isEmpty || !nextAvailable { break }
+                page += 1
+            }
+            comments = collected
+            hasMoreComments = nextAvailable
+            currentPage = page
         } catch {
             commentsError = error.localizedDescription
         }
@@ -398,17 +408,25 @@ struct ForumPostView: View {
     private func loadMoreComments() async {
         guard hasMoreComments, !isLoadingComments else { return }
         isLoadingComments = true
-        let nextPage = currentPage + 1
+        var page = currentPage + 1
         do {
-            let response: PaginatedResponse<ForumPostComment> = try await APIService.shared.get(
-                "/forum/comments/",
-                queryItems: ["postId": post.id, "page": "\(nextPage)", "page_size": "20"]
-            )
             let existingIds = Set(comments.map(\.id))
-            let newItems = response.results.filter { !$0.safeIsDeleted && !existingIds.contains($0.id) }
-            comments.append(contentsOf: newItems)
-            hasMoreComments = response.next != nil
-            currentPage = nextPage
+            var appended: [ForumPostComment] = []
+            var nextAvailable = false
+            for _ in 0..<5 {
+                let response: PaginatedResponse<ForumPostComment> = try await APIService.shared.get(
+                    "/forum/comments/",
+                    queryItems: ["postId": post.id, "page": "\(page)", "page_size": "20"]
+                )
+                let visible = response.results.filter { !$0.safeIsDeleted && !existingIds.contains($0.id) }
+                appended.append(contentsOf: visible)
+                nextAvailable = response.next != nil
+                if !appended.isEmpty || !nextAvailable { break }
+                page += 1
+            }
+            comments.append(contentsOf: appended)
+            hasMoreComments = nextAvailable
+            currentPage = page
         } catch {}
         isLoadingComments = false
     }

@@ -96,9 +96,47 @@ struct CourseAdvancedFilterSheet: View {
 
     @State private var draft: CourseFilterCriteria
 
+    private struct FilterChoice: Identifiable {
+        let label: String
+        let value: String
+        var id: String { value }
+    }
+
     private let levelChoices = ["0", "1", "2", "3", "4", "5", "6", "Other"]
-    private let categoryChoices = ["CAR", "GUR", "DSR", "Elective", "Compulsory"]
-    private let teachingTypeChoices = ["Lecture", "Seminar", "Tutorial", "Laboratory", "Project"]
+
+    /// Stored catalog values matched verbatim by backend `CourseFilter.apply` (`__in`).
+    private let categoryChoices: [FilterChoice] = [
+        .init(label: "CAR-A", value: "CAR-A"),
+        .init(label: "CAR-B/N", value: "CAR-B/N"),
+        .init(label: "CAR-D", value: "CAR-D"),
+        .init(label: "CAR-N", value: "CAR-N"),
+        .init(label: "Service-Learning", value: "Ug Service-Learning"),
+        .init(label: "ELC", value: "Ug ELC"),
+        .init(label: "CLC", value: "Ug CLC"),
+        .init(label: "Capstone Project", value: "Capstone Project"),
+        .init(label: "Freshman Seminar", value: "Freshman Seminar"),
+        .init(label: "GE Essential", value: "GE Essential Components"),
+        .init(label: "Free Elective Pool", value: "Ug-Free Elective Pool (2012 Curriculum)"),
+        .init(label: "Free Electives", value: "Free Electives (non-2012 Curriculum)"),
+        .init(label: "Research Free Elective", value: "Research Free Elective")
+    ]
+
+    private let teachingTypeChoices: [FilterChoice] = [
+        .init(label: "Lecture (LEC)", value: "LEC"),
+        .init(label: "Lecture / Tut / Lab (LTL)", value: "LTL"),
+        .init(label: "Seminar (SEM)", value: "SEM"),
+        .init(label: "LEC + TUT", value: "LEC+TUT"),
+        .init(label: "LEC + LAB", value: "LEC+LAB"),
+        .init(label: "LEC + SEM", value: "LEC+SEM"),
+        .init(label: "Tutorial (TUT)", value: "TUT"),
+        .init(label: "Lab (LAB)", value: "LAB"),
+        .init(label: "Project (POJ)", value: "POJ"),
+        .init(label: "Dissertation (DIS)", value: "DIS"),
+        .init(label: "Training (TRN)", value: "TRN"),
+        .init(label: "Guided Study (GST)", value: "GST"),
+        .init(label: "Field Study (FST)", value: "FST"),
+        .init(label: "Online (OLE)", value: "OLE")
+    ]
 
     init(criteria: Binding<CourseFilterCriteria>, availableDepartments: [String], onApply: @escaping () -> Void) {
         self._criteria = criteria
@@ -154,12 +192,12 @@ struct CourseAdvancedFilterSheet: View {
                 Section(l10n.t("courses.filter.category")) {
                     LiquidGlassCluster(spacing: 8) {
                         FlowLayout(spacing: 8) {
-                            ForEach(categoryChoices, id: \.self) { cat in
+                            ForEach(categoryChoices) { cat in
                                 LiquidInteractiveFilterChip(
-                                    title: cat,
-                                    isSelected: draft.categories.contains(cat)
+                                    title: cat.label,
+                                    isSelected: draft.categories.contains(cat.value)
                                 ) {
-                                    toggle(cat, in: &draft.categories)
+                                    toggle(cat.value, in: &draft.categories)
                                 }
                             }
                         }
@@ -170,12 +208,12 @@ struct CourseAdvancedFilterSheet: View {
                 Section(l10n.t("courses.filter.teachingType")) {
                     LiquidGlassCluster(spacing: 8) {
                         FlowLayout(spacing: 8) {
-                            ForEach(teachingTypeChoices, id: \.self) { tt in
+                            ForEach(teachingTypeChoices) { tt in
                                 LiquidInteractiveFilterChip(
-                                    title: tt,
-                                    isSelected: draft.teachingTypes.contains(tt)
+                                    title: tt.label,
+                                    isSelected: draft.teachingTypes.contains(tt.value)
                                 ) {
-                                    toggle(tt, in: &draft.teachingTypes)
+                                    toggle(tt.value, in: &draft.teachingTypes)
                                 }
                             }
                         }

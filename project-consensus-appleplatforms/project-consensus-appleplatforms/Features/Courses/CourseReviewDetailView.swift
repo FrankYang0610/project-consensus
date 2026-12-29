@@ -272,7 +272,7 @@ struct CourseReviewDetailView: View {
                         .liquidButtonStyle()
                 }
                 .frame(maxWidth: .infinity)
-            } else if replies.isEmpty {
+            } else if replies.isEmpty && !hasMoreReplies {
                 Text(l10n.t("reviews.noComments"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -452,13 +452,22 @@ struct CourseReviewDetailView: View {
         isLoadingReplies = true
         repliesError = nil
         do {
-            let response: PaginatedResponse<CourseReviewReply> = try await APIService.shared.get(
-                "/replies/",
-                queryItems: ["review": review.id, "page": "1", "page_size": "20"]
-            )
-            replies = response.results.filter { !$0.safeIsDeleted }
-            hasMoreReplies = response.next != nil
-            currentPage = 1
+            var page = 1
+            var collected: [CourseReviewReply] = []
+            var nextAvailable = false
+            for _ in 0..<5 {
+                let response: PaginatedResponse<CourseReviewReply> = try await APIService.shared.get(
+                    "/replies/",
+                    queryItems: ["review": review.id, "page": "\(page)", "page_size": "20"]
+                )
+                collected.append(contentsOf: response.results.filter { !$0.safeIsDeleted })
+                nextAvailable = response.next != nil
+                if !collected.isEmpty || !nextAvailable { break }
+                page += 1
+            }
+            replies = collected
+            hasMoreReplies = nextAvailable
+            currentPage = page
         } catch {
             repliesError = error.localizedDescription
         }
@@ -468,17 +477,25 @@ struct CourseReviewDetailView: View {
     private func loadMoreReplies() async {
         guard hasMoreReplies, !isLoadingReplies else { return }
         isLoadingReplies = true
-        let nextPage = currentPage + 1
+        var page = currentPage + 1
         do {
-            let response: PaginatedResponse<CourseReviewReply> = try await APIService.shared.get(
-                "/replies/",
-                queryItems: ["review": review.id, "page": "\(nextPage)", "page_size": "20"]
-            )
             let existingIds = Set(replies.map(\.id))
-            let newItems = response.results.filter { !$0.safeIsDeleted && !existingIds.contains($0.id) }
-            replies.append(contentsOf: newItems)
-            hasMoreReplies = response.next != nil
-            currentPage = nextPage
+            var appended: [CourseReviewReply] = []
+            var nextAvailable = false
+            for _ in 0..<5 {
+                let response: PaginatedResponse<CourseReviewReply> = try await APIService.shared.get(
+                    "/replies/",
+                    queryItems: ["review": review.id, "page": "\(page)", "page_size": "20"]
+                )
+                let visible = response.results.filter { !$0.safeIsDeleted && !existingIds.contains($0.id) }
+                appended.append(contentsOf: visible)
+                nextAvailable = response.next != nil
+                if !appended.isEmpty || !nextAvailable { break }
+                page += 1
+            }
+            replies.append(contentsOf: appended)
+            hasMoreReplies = nextAvailable
+            currentPage = page
         } catch {}
         isLoadingReplies = false
     }

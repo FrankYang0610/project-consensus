@@ -414,13 +414,27 @@ private struct ForgotAndResetPasswordView: View {
     }
 
     private func parseResetURL(_ raw: String) {
-        guard let components = URLComponents(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
-              let items = components.queryItems else { return }
-        for item in items {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let components = URLComponents(string: trimmed) else { return }
+
+        var allItems: [URLQueryItem] = []
+        if let queryItems = components.queryItems {
+            allItems.append(contentsOf: queryItems)
+        }
+        // Backend generates `/reset-password#uid=...&token=...&sid=...` in the URL fragment.
+        if let fragment = components.fragment, !fragment.isEmpty {
+            let fragmentQuery = fragment.hasPrefix("?") ? String(fragment.dropFirst()) : fragment
+            if let fragmentItems = URLComponents(string: "https://example.invalid?\(fragmentQuery)")?.queryItems {
+                allItems.append(contentsOf: fragmentItems)
+            }
+        }
+
+        for item in allItems {
+            guard let v = item.value, !v.isEmpty else { continue }
             switch item.name {
-            case "uid": if let v = item.value { uid = v }
-            case "token": if let v = item.value { token = v }
-            case "session_id", "session": if let v = item.value { sessionId = v }
+            case "uid": uid = v
+            case "token": token = v
+            case "sid", "session_id", "session": sessionId = v
             default: break
             }
         }
