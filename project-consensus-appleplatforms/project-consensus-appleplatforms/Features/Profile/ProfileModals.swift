@@ -44,19 +44,21 @@ struct EditProfileSheet: View {
                             size: 86
                         )
 
-                        LiquidGlassCluster(spacing: 10) {
-                            HStack(spacing: 10) {
+                        LiquidGlassCluster(spacing: 8) {
+                            HStack(spacing: 8) {
                                 PhotosPicker(selection: $pickedAvatar, matching: .images) {
-                                    HStack(spacing: 6) {
+                                    HStack(spacing: 5) {
                                         if isUploadingAvatar {
                                             ProgressView().controlSize(.mini)
                                         } else {
                                             Image(systemName: "photo")
                                         }
                                         Text(l10n.t("profile.changeAvatar"))
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.75)
                                     }
-                                    .font(.subheadline.weight(.medium))
-                                    .padding(.horizontal, 14)
+                                    .font(.footnote.weight(.semibold))
+                                    .padding(.horizontal, 12)
                                     .padding(.vertical, 8)
                                     .liquidGlassCapsule(tint: .accentColor.opacity(0.2), interactive: true)
                                 }
@@ -67,8 +69,10 @@ struct EditProfileSheet: View {
                                         avatarUrl = ""
                                     } label: {
                                         Text(l10n.t("profile.removeAvatar"))
-                                            .font(.subheadline.weight(.medium))
-                                            .padding(.horizontal, 14)
+                                            .font(.footnote.weight(.semibold))
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.75)
+                                            .padding(.horizontal, 12)
                                             .padding(.vertical, 8)
                                             .liquidGlassCapsule(interactive: true)
                                     }

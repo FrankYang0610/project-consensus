@@ -317,12 +317,15 @@ struct CourseDetailView: View {
                     } label: {
                         Label(l10n.t("reviews.writeReview"), systemImage: "square.and.pencil")
                             .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                             .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
+                            .padding(.horizontal, 11)
                             .padding(.vertical, 7)
                             .liquidGlassCapsule(tint: .accentColor, interactive: true)
                     }
                     .buttonStyle(.plain)
+                    .layoutPriority(1)
                 }
             }
         } content: {

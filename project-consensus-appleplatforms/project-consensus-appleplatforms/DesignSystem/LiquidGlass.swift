@@ -186,10 +186,12 @@ struct LiquidSectionCard<Content: View, Trailing: View>: View {
     var body: some View {
         LiquidCard {
             VStack(alignment: .leading, spacing: 14) {
-                HStack {
+                HStack(spacing: 8) {
                     Label(title, systemImage: systemImage)
                         .font(.headline)
-                    Spacer()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Spacer(minLength: 4)
                     trailing()
                 }
                 content()
