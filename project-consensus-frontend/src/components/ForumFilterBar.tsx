@@ -86,18 +86,16 @@ export function ForumFilterBar({ className, initialSort, initialSearch, initialT
   return (
     <div
       className={cn(
-        "w-full flex flex-wrap items-center gap-2",
-        // Wrap on small screens; keep single-line behavior from sm+ if needed
-        "sm:whitespace-nowrap sm:overflow-x-auto",
+        "grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:flex sm:flex-wrap",
         className
       )}
     >
       {/* Sort */}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="outline" size="sm" className="h-8 text-xs">
+          <Button variant="outline" size="sm" className="col-span-2 h-10 sm:h-8 text-xs max-w-full">
             <span>{t("courses.topbar.sortBy")}:</span>
-            <span className="ml-1">
+            <span className="ml-1 truncate">
               {t(`forum.sortBy.${sort}`)}
             </span>
             <ChevronDown className="ml-2 size-4 opacity-60" />
@@ -119,19 +117,19 @@ export function ForumFilterBar({ className, initialSort, initialSearch, initialT
         value={search}
         onChange={(e) => setSearch(e.target.value)}
         placeholder={t("forum.searchPlaceholder")}
-        className="h-8 text-xs flex-1 min-w-[140px] sm:max-w-[320px]"
+        className="col-span-2 h-10 sm:h-8 sm:text-xs flex-1 sm:min-w-[140px] sm:max-w-[320px]"
       />
 
       {/* Tags dropdown for small screens */}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="outline" size="sm" className="h-8 text-xs sm:hidden">
+          <Button variant="outline" size="sm" className="h-10 text-xs sm:hidden">
             <span>{t("post.tags", { defaultValue: "Tags" })}</span>
             {tags.length > 0 && <span className="ml-1 opacity-70">({tags.length})</span>}
             <ChevronDown className="ml-2 size-4 opacity-60" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent className="w-72 p-2">
+        <DropdownMenuContent className="w-72 max-w-[calc(100vw-1.5rem)] p-2">
           <div className="flex items-center gap-2">
             <InlineTagManager
               value={tags}
@@ -148,15 +146,15 @@ export function ForumFilterBar({ className, initialSort, initialSearch, initialT
         value={tags}
         onChange={onTagsChange}
         placeholder={t("post.tagPlaceholder")}
-        className="hidden sm:flex flex-1 h-auto sm:h-8 min-w-0 sm:min-w-[240px]"
+        className="hidden sm:flex flex-1 sm:min-w-[240px]"
       />
 
       {/* Actions */}
       <div className="ml-auto flex items-center gap-2 flex-none">
-        <Button variant="ghost" size="sm" className="h-8 text-xs" onClick={clearAll}>
+        <Button variant="ghost" size="sm" className="h-10 sm:h-8 text-xs" onClick={clearAll}>
           {t("courses.topbar.actions.clear")}
         </Button>
-        <Button size="sm" className="h-8 text-xs" onClick={handleApply}>
+        <Button size="sm" className="h-10 sm:h-8 text-xs" onClick={handleApply}>
           {t("courses.topbar.apply")}
         </Button>
       </div>

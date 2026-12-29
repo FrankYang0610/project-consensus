@@ -46,7 +46,7 @@ export function AvatarUpload({ currentAvatar, onUploadSuccess, uploading, setUpl
 
   return (
     <div>
-      <div className="flex items-start gap-4">
+      <div className="flex flex-col items-start gap-4 sm:flex-row">
         <div className="relative">
           <UserAvatar name="?" avatarUrl={currentAvatar} size={96} className="size-24 text-4xl" />
           {currentAvatar && (

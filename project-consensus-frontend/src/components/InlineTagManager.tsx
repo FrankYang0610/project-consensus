@@ -17,7 +17,7 @@ export interface InlineTagManagerProps {
 /**
  * InlineTagManager
  *
- * A compact inline tag editor designed to fit in a single-row toolbar.
+ * Compact inline tags with the input first in the scrollable mobile menu.
  * - Press Enter or comma to commit the current token as a tag
  * - Backspace on empty input removes the last tag
  * - Duplicate tags are ignored; tags are capped by maxTags
@@ -60,22 +60,20 @@ export function InlineTagManager({
   };
 
   return (
-    <div className={cn("flex items-center gap-2 border rounded-md px-2 h-8 text-xs min-w-[280px]", className)}> 
-      <div className="flex items-center gap-1 overflow-hidden">
-        {value.map(tag => (
-          <Badge key={tag} variant="secondary" className="text-[10px] font-medium">
-            <span>{tag}</span>
-            <button
-              type="button"
-              className="ml-1 -mr-1 rounded hover:bg-muted"
-              onClick={() => removeTag(tag)}
-              aria-label={t("post.removeTag")}
-            >
-              <X className="inline-block align-[-2px] size-3 opacity-70" />
-            </button>
-          </Badge>
-        ))}
-      </div>
+    <div className={cn("flex flex-wrap items-center gap-1 border rounded-md px-2 py-1 min-h-10 sm:min-h-8 sm:text-xs min-w-0", className)}>
+      {value.map(tag => (
+        <Badge key={tag} variant="secondary" className="max-w-full text-xs sm:text-[10px] font-medium">
+          <span className="wrap-anywhere">{tag}</span>
+          <button
+            type="button"
+            className="ml-1 -mr-1 grid size-6 shrink-0 place-items-center rounded hover:bg-muted sm:size-4"
+            onClick={() => removeTag(tag)}
+            aria-label={t("post.removeTag")}
+          >
+            <X className="size-3 opacity-70" />
+          </button>
+        </Badge>
+      ))}
       <input
         value={input}
         onChange={(e) => setInput(e.target.value)}
@@ -84,7 +82,7 @@ export function InlineTagManager({
           base: value.length === 0 ? (placeholder ?? t("post.tagPlaceholder")) : t("post.tagPlaceholder"),
           hint: t("post.tagConfirmHint"),
         })}
-        className="flex-1 outline-none bg-transparent placeholder:text-muted-foreground/70"
+        className="max-sm:order-first max-sm:basis-full flex-1 sm:basis-32 min-w-0 outline-none bg-transparent placeholder:text-muted-foreground/70"
         maxLength={20}
       />
     </div>

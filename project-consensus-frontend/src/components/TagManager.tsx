@@ -75,11 +75,11 @@ export function TagManager({
               key={tag}
               className="inline-flex items-center gap-1 px-2 py-1 bg-primary/10 text-primary rounded-md text-sm"
             >
-              <span>{tag}</span>
+              <span className="wrap-anywhere">{tag}</span>
               <button
                 type="button"
                 onClick={() => handleRemoveTag(tag)}
-                className="hover:bg-primary/20 rounded-sm p-0.5 transition-colors"
+                className="shrink-0 hover:bg-primary/20 rounded-sm p-1.5 sm:p-0.5 transition-colors"
                 aria-label={t("post.removeTag")}
               >
                 <X className="h-3 w-3" />

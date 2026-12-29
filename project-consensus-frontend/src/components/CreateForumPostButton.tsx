@@ -1,25 +1,21 @@
 "use client"
 
 import Link from "next/link"
-import { usePathname } from "next/navigation"
 import { Plus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useI18n } from "@/hooks/use-i18n"
 import { useApp } from "@/contexts/AppContext"
 
 export default function CreateForumPostButton() {
-  const pathname = usePathname()
   const { t } = useI18n()
   const { isLoggedIn, openLoginModal } = useApp()
 
-  if (pathname !== "/") return null
-
   return (
-    <div className="fixed bottom-6 right-6 z-50">
+    <div className="ml-auto lg:fixed lg:bottom-6 lg:right-6 lg:z-40">
       <Button
         asChild
         size="lg"
-        className="rounded-full px-5 py-3 shadow-lg hover:shadow-xl transition-shadow"
+        className="rounded-full max-sm:h-10 max-sm:text-xs lg:px-5 lg:shadow-lg lg:hover:shadow-xl transition-shadow"
       >
         <Link
           href="/post/new"
@@ -31,7 +27,7 @@ export default function CreateForumPostButton() {
             }
           }}
         >
-          <Plus className="mr-2" />
+          <Plus />
           <span>{t("post.create")}</span>
         </Link>
       </Button>

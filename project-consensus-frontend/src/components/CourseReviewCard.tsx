@@ -120,7 +120,7 @@ export function CourseReviewCard({
 
   return (
     <Card className={cn("overflow-hidden border-muted/30 shadow-none bg-background/50 backdrop-blur-sm gap-4 py-3", className)}>
-      <CardContent className="space-y-4 px-6 pt-2 pb-4">
+      <CardContent className="space-y-4 pt-2 pb-4">
         {/* Header: Author Info and Rating in one row */}
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-start gap-3 flex-1 min-w-0 group">
@@ -130,7 +130,7 @@ export function CourseReviewCard({
               userId={review.author.id}
               isAnonymous={review.isAnonymous}
             />
-            <div className="flex flex-col gap-1 min-w-0 flex-1">
+            <div className="flex flex-col gap-1 min-w-0 flex-1 wrap-anywhere">
               {review.isAnonymous ? (
                 <div className="font-medium text-base">{displayName}</div>
               ) : (
@@ -144,7 +144,7 @@ export function CourseReviewCard({
               )}
               <div className="flex items-center gap-2 text-sm text-muted-foreground flex-wrap">
                 <Calendar className="w-4 h-4 shrink-0" />
-                <span className="shrink-0">{createdAtFormatted}</span>
+                <span className="min-w-0">{createdAtFormatted}</span>
                 {termElement}
               </div>
             </div>
@@ -155,7 +155,7 @@ export function CourseReviewCard({
         {!review.onlyText && review.attributes && review.overallRating !== undefined && (
           <div className="flex flex-col lg:flex-row gap-4">
             {/* Overall Rating */}
-            <div className="flex items-center gap-3 flex-shrink-0">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 flex-shrink-0">
               <StarRating score10={review.overallRating} />
               <span className="text-xl font-bold">{validateRating(review.overallRating).toFixed(1)}</span>
               <span className="text-sm text-muted-foreground">/ 10</span>
@@ -301,7 +301,7 @@ export function CourseReviewCard({
                 <Info className="w-4 h-4" />
               </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent side="left" align="center" className="p-3 space-y-1.5 min-w-[200px]">
+            <DropdownMenuContent align="end" className="p-3 space-y-1.5 min-w-[200px]">
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 <Calendar className="w-3.5 h-3.5 shrink-0" />
                 <span>{t("courses.review.createdAt", { date: createdAtFormatted })}</span>

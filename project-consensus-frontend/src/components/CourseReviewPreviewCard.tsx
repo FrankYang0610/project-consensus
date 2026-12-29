@@ -106,7 +106,7 @@ export function CourseReviewPreviewCard({
   return (
     <Card
       className={cn(
-        "relative overflow-hidden border-muted/30 shadow-sm hover:shadow-md transition-all duration-200 bg-background/50 backdrop-blur-sm cursor-pointer group",
+        "@container/review relative overflow-hidden border-muted/30 shadow-sm hover:shadow-md transition-all duration-200 bg-background/50 backdrop-blur-sm cursor-pointer group",
         "hover:border-primary/30",
         "py-5",
         className
@@ -125,7 +125,7 @@ export function CourseReviewPreviewCard({
               <BookOpen className="w-4 h-4 text-primary" />
             </div>
             <div className="min-w-0 flex-1">
-              <h3 className="font-semibold text-sm text-foreground group-hover:text-primary transition-colors truncate">
+              <h3 className="font-semibold text-sm text-foreground group-hover:text-primary transition-colors line-clamp-2 wrap-anywhere">
                 <Link prefetch={false} href={reviewUrl} className="after:absolute after:inset-0">
                   {courseDisplayName}
                 </Link>
@@ -135,7 +135,7 @@ export function CourseReviewPreviewCard({
         </div>
 
         {/* Author information and rating */}
-        <div className="flex items-start justify-between gap-3">
+        <div className={cn("flex items-start justify-between gap-2", !compactMeta && "flex-col @min-[24rem]/review:flex-row")}>
           {compactMeta ? (
             <div className="flex items-center gap-2 text-xs text-muted-foreground flex-wrap min-w-0 flex-1">
               {termElement}
@@ -161,7 +161,7 @@ export function CourseReviewPreviewCard({
                   </Link>
                 )}
                 <div className="flex items-center gap-2 text-xs text-muted-foreground flex-wrap">
-                  <span className="shrink-0">
+                  <span className="min-w-0">
                     {review.isEdited && updatedAtFormatted
                       ? t("courses.review.updatedAt", { date: updatedAtFormatted })
                       : t("courses.review.createdAt", { date: createdAtFormatted })
@@ -169,7 +169,7 @@ export function CourseReviewPreviewCard({
                   </span>
                   {termElement && (
                     <>
-                      <span>•</span>
+                      <span className="hidden @min-[24rem]/review:inline">•</span>
                       {termElement}
                     </>
                   )}
@@ -191,7 +191,7 @@ export function CourseReviewPreviewCard({
 
         {/* Four evaluation attributes */}
         {!review.onlyText && review.attributes && (
-          <div className="grid grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 @min-[22rem]/review:grid-cols-4 gap-2">
             <AttributeItem
               label={t("courses.card.attributes.difficulty")}
               value={t(`courses.card.adjectives.${review.attributes.difficulty}`)}
@@ -215,7 +215,7 @@ export function CourseReviewPreviewCard({
         <div className="rounded-md bg-muted/20 border border-muted/30 p-3">
           <div className="flex items-start justify-between gap-3">
             <div className="flex-1 min-w-0">
-              <p className="text-sm leading-relaxed line-clamp-2">
+              <p className="text-sm leading-relaxed line-clamp-2 wrap-anywhere">
                 {stripHtmlTags(review.content, imagePlaceholder)}
               </p>
             </div>

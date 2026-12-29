@@ -110,17 +110,17 @@ export function CourseFilterBar({ className, onApply }: CourseFilterBarProps) {
 
   return (
     <div className={cn("w-full", className)}>
-      <div className="flex flex-wrap items-center justify-evenly gap-y-2 md:gap-y-3 w-full">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 w-full sm:flex sm:flex-wrap sm:justify-evenly md:gap-y-3">
         {/* Category Select */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="outline" size="sm" className="h-8 text-xs justify-between">
+            <Button variant="outline" size="sm" className="col-span-2 h-10 sm:h-8 max-w-full text-xs justify-between">
               <span className="text-muted-foreground">{t("courses.topbar.category.label")}:</span>
-              <span className="ml-1">{categorySelectOptions.find(o => o.value === category)?.label}</span>
+              <span className="ml-1 truncate">{categorySelectOptions.find(o => o.value === category)?.label}</span>
               <ChevronDown className="ml-2 opacity-60" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent className="w-56 max-h-64 overflow-auto">
+          <DropdownMenuContent className="w-56">
             <DropdownMenuRadioGroup value={category} onValueChange={(v) => setCategory(v)}>
               {categorySelectOptions.map(opt => (
                 <DropdownMenuRadioItem key={opt.value} value={opt.value} className="text-xs">
@@ -134,13 +134,13 @@ export function CourseFilterBar({ className, onApply }: CourseFilterBarProps) {
         {/* Sort Select */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="outline" size="sm" className="h-8 text-xs justify-between">
+            <Button variant="outline" size="sm" className="col-span-2 h-10 sm:h-8 max-w-full text-xs justify-between">
               <span className="text-muted-foreground">{t("courses.topbar.sortBy")}:</span>
-              <span className="ml-1">{sortSelectOptions.find(o => o.value === sort)?.label}</span>
+              <span className="ml-1 truncate">{sortSelectOptions.find(o => o.value === sort)?.label}</span>
               <ChevronDown className="ml-2 opacity-60" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent className="w-56 max-h-64 overflow-auto">
+          <DropdownMenuContent className="w-56">
             <DropdownMenuRadioGroup value={sort} onValueChange={(v) => setSort(v)}>
               {sortSelectOptions.map(opt => (
                 <DropdownMenuRadioItem key={opt.value} value={opt.value} className="text-xs">
@@ -180,13 +180,13 @@ export function CourseFilterBar({ className, onApply }: CourseFilterBarProps) {
         </div>
 
         {/* Advanced Toggle */}
-        <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => setShowAdvanced(v => !v)}>
+        <Button variant="outline" size="sm" className="min-w-0 h-10 sm:h-8 text-xs" aria-expanded={showAdvanced} onClick={() => setShowAdvanced(v => !v)}>
           {t("courses.topbar.advancedFilters")}
           <ChevronDown className={cn("ml-2 transition-transform", showAdvanced && "rotate-180")} />
         </Button>
 
         {/* Apply (Quick) */}
-        <Button size="sm" className="h-8 text-xs" onClick={handleApply}>
+        <Button size="sm" className="h-10 sm:h-8 text-xs" onClick={handleApply}>
           {t("courses.topbar.apply")}
         </Button>
       </div>
@@ -202,7 +202,7 @@ export function CourseFilterBar({ className, onApply }: CourseFilterBarProps) {
                 value={subjectCode}
                 onChange={(e) => setSubjectCode(e.target.value)}
                 placeholder={t("courses.topbar.subjectCodePlaceholder")}
-                className="h-8 text-xs"
+                className="h-10 sm:h-8 sm:text-xs"
               />
             </div>
             <div className="space-y-1.5">
@@ -212,7 +212,7 @@ export function CourseFilterBar({ className, onApply }: CourseFilterBarProps) {
                 value={subjectTitle}
                 onChange={(e) => setSubjectTitle(e.target.value)}
                 placeholder={t("courses.topbar.subjectTitlePlaceholder")}
-                className="h-8 text-xs"
+                className="h-10 sm:h-8 sm:text-xs"
               />
             </div>
           </div>
@@ -224,7 +224,7 @@ export function CourseFilterBar({ className, onApply }: CourseFilterBarProps) {
               <div className="flex items-center gap-2">
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="outline" size="sm" className="h-8 text-xs justify-between flex-1">
+                    <Button variant="outline" size="sm" className="h-10 sm:h-8 min-w-0 text-xs justify-between flex-1">
                       <span>
                         {departments.length > 0
                           ? `${t("courses.topbar.selectedCount", { count: departments.length })}`
@@ -233,7 +233,7 @@ export function CourseFilterBar({ className, onApply }: CourseFilterBarProps) {
                       <ChevronDown className="opacity-60" />
                     </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent className="w-56 max-h-64 overflow-auto">
+                  <DropdownMenuContent className="w-56">
                     {departmentOptions.map(opt => (
                       <DropdownMenuCheckboxItem
                         key={opt.value}
@@ -249,7 +249,7 @@ export function CourseFilterBar({ className, onApply }: CourseFilterBarProps) {
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="h-8 text-xs"
+                  className="h-10 sm:h-8 sm:text-xs"
                   onClick={() => setDepartments([])}
                   disabled={departments.length === 0}
                 >
@@ -264,7 +264,7 @@ export function CourseFilterBar({ className, onApply }: CourseFilterBarProps) {
               <div className="flex items-center gap-2">
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="outline" size="sm" className="h-8 text-xs justify-between flex-1">
+                    <Button variant="outline" size="sm" className="h-10 sm:h-8 min-w-0 text-xs justify-between flex-1">
                       <span>
                         {filterCategories.length > 0
                           ? `${t("courses.topbar.selectedCount", { count: filterCategories.length })}`
@@ -273,7 +273,7 @@ export function CourseFilterBar({ className, onApply }: CourseFilterBarProps) {
                       <ChevronDown className="opacity-60" />
                     </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent className="w-56 max-h-64 overflow-auto">
+                  <DropdownMenuContent className="w-56">
                     {detailedCategoryOptions.map(opt => (
                       <DropdownMenuCheckboxItem
                         key={opt.value}
@@ -289,7 +289,7 @@ export function CourseFilterBar({ className, onApply }: CourseFilterBarProps) {
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="h-8 text-xs"
+                  className="h-10 sm:h-8 sm:text-xs"
                   onClick={() => setFilterCategories([])}
                   disabled={filterCategories.length === 0}
                 >
@@ -304,7 +304,7 @@ export function CourseFilterBar({ className, onApply }: CourseFilterBarProps) {
               <div className="flex items-center gap-2">
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="outline" size="sm" className="h-8 text-xs justify-between flex-1">
+                    <Button variant="outline" size="sm" className="h-10 sm:h-8 min-w-0 text-xs justify-between flex-1">
                       <span>
                         {levels.length > 0
                           ? `${t("courses.topbar.selectedCount", { count: levels.length })}`
@@ -313,7 +313,7 @@ export function CourseFilterBar({ className, onApply }: CourseFilterBarProps) {
                       <ChevronDown className="opacity-60" />
                     </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent className="w-56 max-h-64 overflow-auto">
+                  <DropdownMenuContent className="w-56">
                     {levelOptions.map(opt => (
                       <DropdownMenuCheckboxItem
                         key={opt.value}
@@ -329,7 +329,7 @@ export function CourseFilterBar({ className, onApply }: CourseFilterBarProps) {
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="h-8 text-xs"
+                  className="h-10 sm:h-8 sm:text-xs"
                   onClick={() => setLevels([])}
                   disabled={levels.length === 0}
                 >
@@ -346,7 +346,7 @@ export function CourseFilterBar({ className, onApply }: CourseFilterBarProps) {
                 value={teacherName}
                 onChange={(e) => setTeacherName(e.target.value)}
                 placeholder={t("courses.topbar.teacherNamePlaceholder")}
-                className="h-8 text-xs"
+                className="h-10 sm:h-8 sm:text-xs"
               />
             </div>
           </div>

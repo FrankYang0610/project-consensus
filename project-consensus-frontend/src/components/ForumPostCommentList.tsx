@@ -133,7 +133,7 @@ export function ForumPostCommentList({ postId, totalCount, onCreated }: Props) {
 
   return (
     <section className="mt-6 px-1">
-      <div className="flex items-center justify-between mb-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
         <h3 className="flex items-center gap-2 text-lg font-semibold">
           <MessageSquare className="size-5" />
           {t("comment.title", { count: totalCount })}

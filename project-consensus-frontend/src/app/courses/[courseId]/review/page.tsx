@@ -35,6 +35,8 @@ type Workload = Attributes["workload"];
 type Grading = Attributes["grading"];
 type Gain = Attributes["gain"];
 
+const selectTriggerClass = "min-w-0 flex-1 justify-between gap-1 h-auto min-h-10 sm:min-h-9 md:max-w-56 whitespace-normal text-left";
+
 const DimensionDropdown = <T extends string>({
   label,
   value,
@@ -58,10 +60,10 @@ const DimensionDropdown = <T extends string>({
           variant="outline"
           role="combobox"
           disabled={disabled}
-          className="justify-between w-full md:w-56"
+          className={selectTriggerClass}
         >
-          <span className={cn("truncate", !value && "text-muted-foreground")}>{value ? options.find(o => o.value === value)?.label : t("courses.topbar.selectPlaceholder")}</span>
-          <ChevronDown className="ml-2 h-4 w-4 opacity-60" />
+          <span className={cn(!value && "text-muted-foreground")}>{value ? options.find(o => o.value === value)?.label : t("courses.topbar.selectPlaceholder")}</span>
+          <ChevronDown className="h-4 w-4 opacity-60" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent className="w-56 p-0">
@@ -213,12 +215,12 @@ function ReviewForm({ course, review }: { course: Course; review?: CourseReview 
   };
 
   const StarControl = (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       <Label className="text-sm text-muted-foreground w-20 shrink-0">
         {t("courses.reviewForm.rating")}
       </Label>
       <div
-        className={cn("flex items-center gap-1", onlyText && "opacity-60 pointer-events-none")}
+        className={cn("flex flex-wrap items-center gap-1", onlyText && "opacity-60 pointer-events-none")}
         aria-disabled={onlyText}
       >
         {[0,1,2,3,4].map((idx) => {
@@ -238,7 +240,8 @@ function ReviewForm({ course, review }: { course: Course; review?: CourseReview 
               key={idx}
               type="button"
               aria-label={`star ${idx + 1}`}
-              className="relative inline-flex items-center justify-center w-6 h-6 rounded hover:scale-105 transition"
+              disabled={onlyText}
+              className="relative inline-flex items-center justify-center size-8 sm:size-6 rounded hover:scale-105 transition"
               onMouseMove={(e) => {
                 const val = onMoveOrClick(e);
                 if (val) setHoverRating(val);
@@ -250,15 +253,15 @@ function ReviewForm({ course, review }: { course: Course; review?: CourseReview 
               }}
             >
               {/* Base (empty) star */}
-              <Star className="w-6 h-6 text-muted-foreground" />
+              <Star className="size-full text-muted-foreground" />
               {/* Filled overlay based on half/full */}
-              <div className="absolute left-0 top-0 h-6 overflow-hidden" style={{ width: `${fillPercent}%` }}>
-                <Star className="w-6 h-6 text-yellow-500 fill-current absolute left-0 top-0" />
+              <div className="absolute left-0 top-0 h-full overflow-hidden" style={{ width: `${fillPercent}%` }}>
+                <Star className="size-8 sm:size-6 text-yellow-500 fill-current absolute left-0 top-0" />
               </div>
             </button>
           );
         })}
-        <span className="ml-2 min-w-[4rem] text-sm text-muted-foreground tabular-nums text-right">
+        <span className="ml-1 text-sm text-muted-foreground tabular-nums whitespace-nowrap">
           {(hoverRating || rating) > 0 ? `${hoverRating || rating}/10` : t('courses.reviewForm.noRating')}
         </span>
       </div>
@@ -296,10 +299,10 @@ function ReviewForm({ course, review }: { course: Course; review?: CourseReview 
     <Card>
       <CardHeader className="pb-0">
         <CardTitle className="text-base">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <Checkbox id="onlyText" checked={onlyText} onCheckedChange={(v) => setOnlyText(Boolean(v))} />
-              <Label htmlFor="onlyText" className="cursor-pointer">
+              <Label htmlFor="onlyText" className="cursor-pointer leading-snug">
                 {t('courses.reviewForm.onlyText')}
               </Label>
             </div>
@@ -327,13 +330,13 @@ function ReviewForm({ course, review }: { course: Course; review?: CourseReview 
           </Label>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="outline" role="combobox" className="justify-between w-full md:w-56">
-                <span className={cn("truncate", !selectedTerm && "text-muted-foreground")}>
+              <Button variant="outline" role="combobox" className={selectTriggerClass}>
+                <span className={cn(!selectedTerm && "text-muted-foreground")}>
                   {selectedTerm
                     ? formatTerm(selectedTerm, t)
                     : t('courses.reviewForm.term.select')}
                 </span>
-                <ChevronDown className="ml-2 h-4 w-4 opacity-60" />
+                <ChevronDown className="h-4 w-4 opacity-60" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent className="w-56 p-0">

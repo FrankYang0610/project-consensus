@@ -118,7 +118,7 @@ export function LoginModal({ className, onLoginSuccess }: LoginModalProps) {
 
                 {/* Password Input */}
                 <div className="grid gap-2">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <Label htmlFor="password">{t('auth.password')}</Label>
                     <button
                       type="button"
@@ -170,7 +170,7 @@ export function LoginModal({ className, onLoginSuccess }: LoginModalProps) {
 
   return (
     <Dialog open={loginModalOpen} onOpenChange={(open) => !open && handleClose()}>
-      <DialogContent className={cn("p-0 max-w-sm overflow-hidden rounded-xl", className)}>
+      <DialogContent className={cn("p-0 sm:max-w-sm rounded-xl", className)}>
         <DialogTitle className="sr-only">{t('auth.login')}</DialogTitle>
         {LoginBody}
       </DialogContent>

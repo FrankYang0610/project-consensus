@@ -85,14 +85,14 @@ export function ForumPostPreviewCard({
     >
       <CardHeader className="pb-0 pt-0 px-4">
         <div className="flex items-start justify-between">
-          <div className="flex items-center space-x-2 group">
+          <div className="flex min-w-0 items-center space-x-2 group">
             <div className="relative">
                 <UserAvatar
                   name={post.author.name} avatarUrl={post.author.avatar}
                   userId={post.author.id} isAnonymous={post.isAnonymous} size={32} className="size-8 text-xs"
                 />
             </div>
-            <div className="flex flex-col">
+            <div className="flex min-w-0 flex-col wrap-anywhere">
               <ForumAuthor item={post} currentUserId={currentUserId} />
               <div className="flex items-center gap-1 text-xs text-muted-foreground flex-wrap">
                 <Calendar className="w-3 h-3" />
@@ -116,14 +116,14 @@ export function ForumPostPreviewCard({
       >
         <CardContent className="pt-0 pb-0 px-4 flex flex-col cursor-pointer gap-1">
           <div className="flex items-center justify-between">
-            <h3 className="text-base font-semibold line-clamp-1 flex-1">
+            <h3 className="text-base font-semibold line-clamp-2 sm:line-clamp-1 wrap-anywhere flex-1">
               {isTranslated && !translateError && translatedPost?.title ? translatedPost.title : post.title}
             </h3>
           </div>
           {isTranslated && translateError ? (
             <p className="text-red-500 text-sm mb-1 min-h-[3.25em]">{t(translateError)}</p>
           ) : (
-            <p className="text-muted-foreground text-sm leading-relaxed mb-1 break-words overflow-wrap-anywhere line-clamp-2 min-h-[3.25em]">
+            <p className="text-muted-foreground text-sm leading-relaxed mb-1 wrap-anywhere line-clamp-2 min-h-[3.25em]">
               {isTranslated && translatedPost?.content
                 ? truncateHtmlContent(translatedPost.content, 150, t('common.imagePlaceholder'))
                 : truncateHtmlContent(post.content, 150, t('common.imagePlaceholder'))}
@@ -151,7 +151,7 @@ export function ForumPostPreviewCard({
                   }
                   router.push(`${pathname}?${params.toString()}`);
                 }}
-                className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[11px] font-medium bg-secondary text-secondary-foreground hover:bg-secondary/80 transition-transform duration-150 hover:scale-[1.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 cursor-pointer"
+                className="inline-flex items-center wrap-anywhere px-1.5 py-0.5 rounded-full text-[11px] font-medium bg-secondary text-secondary-foreground hover:bg-secondary/80 transition-transform duration-150 hover:scale-[1.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 cursor-pointer"
                 title={`#${tag}`}
                 aria-label={`Filter by tag ${tag}`}
               >

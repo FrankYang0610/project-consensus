@@ -57,13 +57,14 @@ export function UserMenu({ className }: UserMenuProps) {
         <Button
           variant="outline"
           size="sm"
-          className={cn("items-center gap-2", className)}
+          aria-label={user.nickname}
+          className={cn("items-center gap-2 max-md:min-h-10", className)}
         >
           {/* User avatar */}
           <UserAvatar name={user.nickname} avatarUrl={user.avatar} size={16} className="size-4 bg-primary text-primary-foreground text-xs" />
 
           {/* User name - on larger screens */}
-          <span className="hidden sm:inline text-sm">
+          <span className="hidden sm:inline max-w-28 truncate text-sm">
             {user.nickname}
           </span>
 
@@ -76,11 +77,11 @@ export function UserMenu({ className }: UserMenuProps) {
         <DialogTitle className="sr-only">User Menu</DialogTitle>
         <div className="p-4">
           {/* User information header */}
-          <div className="flex items-center gap-3 pb-4 border-b">
+          <div className="flex items-center gap-3 pb-4 pr-7 border-b">
             <UserAvatar name={user.nickname} avatarUrl={user.avatar} className="bg-primary text-primary-foreground text-lg" />
             <div>
-              <div className="font-medium">{user.nickname}</div>
-              <div className="text-sm text-muted-foreground">{user.username}</div>
+              <div className="font-medium wrap-anywhere">{user.nickname}</div>
+              <div className="text-sm text-muted-foreground wrap-anywhere">{user.username}</div>
             </div>
           </div>
 

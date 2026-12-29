@@ -106,13 +106,13 @@ export default function CourseBrowsePage() {
             <div className="max-w-7xl mx-auto">
               <CourseBackgroundCard>
                 {/* Page Header */}
-                <div className="flex items-start justify-between gap-4 pb-5 mb-6 border-b">
-                  <div className="flex items-start gap-4 flex-1 min-w-0">
+                <div className="flex flex-col items-start gap-3 pb-4 mb-4 border-b sm:flex-row sm:justify-between sm:gap-4 sm:pb-5 sm:mb-6">
+                  <div className="flex items-start gap-3 sm:gap-4 flex-1 min-w-0">
                     <div className="flex-shrink-0 p-2.5 rounded-lg bg-primary/10">
                       <Building2 className="w-5 h-5 text-primary" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <h1 className="text-2xl font-bold text-foreground">
+                      <h1 className="text-xl sm:text-2xl font-bold text-foreground">
                         {t("courses.byDepartment.title")}
                       </h1>
                       <p className="text-sm text-muted-foreground mt-1.5">
@@ -123,7 +123,7 @@ export default function CourseBrowsePage() {
                   {/* Guide Link to Advanced Search */}
                   <Link
                     href="/courses/advanced-search"
-                    className="flex-shrink-0 flex items-center gap-2 px-4 py-2 text-sm font-medium text-primary hover:text-primary/80 border border-primary/20 rounded-md hover:bg-primary/5 transition-colors"
+                    className="flex-shrink-0 flex w-full sm:w-auto justify-center items-center gap-2 px-4 py-2 text-sm font-medium text-primary hover:text-primary/80 border border-primary/20 rounded-md hover:bg-primary/5 transition-colors"
                   >
                     <Search className="w-4 h-4" />
                     <span className="hidden sm:inline">{t("courses.byDepartment.advancedSearch")}</span>
@@ -275,7 +275,7 @@ export default function CourseBrowsePage() {
                                   "hover:bg-accent active:bg-accent/80"
                                 )}
                               >
-                                <span className="text-sm font-medium truncate">{formatDepartmentTitle(dept.name)}</span>
+                                <span className="min-w-0 text-sm font-medium wrap-anywhere">{formatDepartmentTitle(dept.name)}</span>
                                 <div className="flex items-center gap-2">
                                   <span className="text-xs px-2 py-0.5 rounded-full bg-secondary text-muted-foreground">
                                     {dept.count}
@@ -292,10 +292,10 @@ export default function CourseBrowsePage() {
                       {mobileStep === 2 && selectedDepartment && (
                         <div className="space-y-3">
                           {/* Header: Back button + Step indicator */}
-                          <div className="relative flex items-center justify-center py-2">
+                          <div className="flex items-center justify-between gap-2 py-1">
                             <button
                               onClick={handleMobileBack}
-                              className="absolute left-0 flex items-center gap-1 px-2 py-1 text-sm text-primary rounded-md hover:bg-accent hover:shadow-sm transition-all"
+                              className="flex shrink-0 items-center gap-1 px-2 py-2.5 text-sm text-primary rounded-md hover:bg-accent hover:shadow-sm transition-all"
                             >
                               <ChevronLeft className="w-4 h-4" />
                               {t("courses.byDepartment.back")}
@@ -346,10 +346,10 @@ export default function CourseBrowsePage() {
                       {mobileStep === 3 && selectedDepartment && selectedLevel && (
                         <div className="space-y-3">
                           {/* Header: Back button + Step indicator */}
-                          <div className="relative flex items-center justify-center py-2">
+                          <div className="flex items-center justify-between gap-2 py-1">
                             <button
                               onClick={handleMobileBack}
-                              className="absolute left-0 flex items-center gap-1 px-2 py-1 text-sm text-primary rounded-md hover:bg-accent hover:shadow-sm transition-all"
+                              className="flex shrink-0 items-center gap-1 px-2 py-2.5 text-sm text-primary rounded-md hover:bg-accent hover:shadow-sm transition-all"
                             >
                               <ChevronLeft className="w-4 h-4" />
                               {t("courses.byDepartment.back")}
@@ -361,9 +361,9 @@ export default function CourseBrowsePage() {
                           
                           {/* Breadcrumb */}
                           <div className="flex items-center justify-center gap-2 px-3 py-2 rounded-md bg-muted/50 text-xs text-muted-foreground">
-                            <span className="truncate">{formatDepartmentTitle(selectedDepartment)}</span>
+                            <span className="min-w-0 wrap-anywhere">{formatDepartmentTitle(selectedDepartment)}</span>
                             <ChevronRight className="w-3 h-3 flex-shrink-0" />
-                            <span>{t("courses.byDepartment.levelLabel", { level: selectedLevel })}</span>
+                            <span className="shrink-0">{t("courses.byDepartment.levelLabel", { level: selectedLevel })}</span>
                           </div>
                           
                           {courseResults}

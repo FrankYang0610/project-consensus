@@ -315,6 +315,7 @@ body,
   /* 表格容器样式 */
   .prose table {
     @apply w-full border-collapse my-4 text-sm;
+    overflow-wrap: normal;
     border: 1px solid var(--border);
   }
 
@@ -370,9 +371,16 @@ body,
   /* Ensure all content respects viewport width */
   /* 确保所有内容都遵循视口宽度 */
   .prose {
+    min-width: 0;
     max-width: 100%;
-    overflow-wrap: break-word;
-    word-wrap: break-word;
+    overflow-wrap: anywhere;
+  }
+
+  /* Keep wide tables scrollable without moving the surrounding post or review. */
+  .prose table:not(.table-wrapper > table) {
+    display: block;
+    width: fit-content;
+    overflow-x: auto;
   }
 
   /* Prevent horizontal overflow in all containers */

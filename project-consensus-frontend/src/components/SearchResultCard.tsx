@@ -141,25 +141,25 @@ export function SearchResultCard({ result, className, highlight }: SearchResultC
             )}
           </div>
           {/* Title with highlight */}
-          <h3 className="font-semibold text-base line-clamp-2 break-words">
+          <h3 className="font-semibold text-base line-clamp-2 wrap-anywhere">
             {renderHighlightedText(getHighlightParts(displayTitle, highlight))}
           </h3>
         </div>
       </div>
 
       {/* Snippet with highlight */}
-      <p className="text-sm text-muted-foreground line-clamp-2 mb-1 ml-[52px]">
+      <p className="text-sm text-muted-foreground line-clamp-2 mb-1 sm:ml-[52px] wrap-anywhere">
         {renderHighlightedText(getHighlightParts(cleanSnippet, highlight))}
       </p>
 
       {courseTeacherNames && (
-        <p className="text-xs text-muted-foreground line-clamp-1 mb-2 ml-[52px]">
+        <p className="text-xs text-muted-foreground line-clamp-1 mb-2 sm:ml-[52px]">
           {t('courses.card.teachers', { names: courseTeacherNames })}
         </p>
       )}
 
       {/* Metadata footer */}
-      <div className="flex items-center gap-4 text-xs text-muted-foreground ml-[52px]">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground sm:ml-[52px] wrap-anywhere">
         {result.metadata.author && (
           <span>
             {translateAuthorName(result.metadata.author, t)}
