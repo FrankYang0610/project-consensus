@@ -2,7 +2,7 @@ import Foundation
 import SwiftUI
 import SwiftSoup
 
-// MARK: - Plain Text Helper (powered by SwiftSoup DOM parser)
+// MARK: - Plain Text Summary (powered by SwiftSoup DOM)
 
 func htmlToPlainText(_ html: String) -> String {
     guard !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "" }
@@ -17,159 +17,7 @@ func htmlToPlainText(_ html: String) -> String {
     }
 }
 
-// MARK: - Composer Markdown <-> HTML Conversion
-
-func composerTextToHTML(_ raw: String) -> String {
-    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    if trimmed.isEmpty { return "" }
-    if trimmed.contains("<p>") || trimmed.contains("<img ") || trimmed.contains("<ul>") || trimmed.contains("<ol>") {
-        return trimmed
-    }
-
-    let lines = trimmed.components(separatedBy: .newlines)
-    var htmlBlocks: [String] = []
-    var currentListItems: [String] = []
-
-    func flushList() {
-        if !currentListItems.isEmpty {
-            let items = currentListItems.map { "<li>\($0)</li>" }.joined()
-            htmlBlocks.append("<ul>\(items)</ul>")
-            currentListItems.removeAll()
-        }
-    }
-
-    for line in lines {
-        let stripped = line.trimmingCharacters(in: .whitespaces)
-        if stripped.isEmpty {
-            flushList()
-            continue
-        }
-        if stripped.hasPrefix("- ") || stripped.hasPrefix("* ") {
-            currentListItems.append(formatInlineMarkdownToHTML(String(stripped.dropFirst(2))))
-        } else if stripped.hasPrefix("> ") {
-            flushList()
-            htmlBlocks.append("<blockquote><p>\(formatInlineMarkdownToHTML(String(stripped.dropFirst(2))))</p></blockquote>")
-        } else if stripped.hasPrefix("### ") {
-            flushList()
-            htmlBlocks.append("<h3>\(formatInlineMarkdownToHTML(String(stripped.dropFirst(4))))</h3>")
-        } else if stripped.hasPrefix("## ") {
-            flushList()
-            htmlBlocks.append("<h2>\(formatInlineMarkdownToHTML(String(stripped.dropFirst(3))))</h2>")
-        } else if stripped.hasPrefix("# ") {
-            flushList()
-            htmlBlocks.append("<h1>\(formatInlineMarkdownToHTML(String(stripped.dropFirst(2))))</h1>")
-        } else {
-            flushList()
-            htmlBlocks.append("<p>\(formatInlineMarkdownToHTML(stripped))</p>")
-        }
-    }
-    flushList()
-    return htmlBlocks.joined()
-}
-
-private func formatInlineMarkdownToHTML(_ text: String) -> String {
-    var result = Entities.escape(text)
-    if let imgRegex = try? NSRegularExpression(pattern: "!\\[([^\\]]*)\\]\\((https?://[^\\s)]+)\\)") {
-        result = imgRegex.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result), withTemplate: "<img src=\"$2\" alt=\"$1\">")
-    }
-    if let linkRegex = try? NSRegularExpression(pattern: "\\[([^\\]]+)\\]\\((https?://[^\\s)]+)\\)") {
-        result = linkRegex.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result), withTemplate: "<a href=\"$2\">$1</a>")
-    }
-    if let boldRegex = try? NSRegularExpression(pattern: "\\*\\*(.+?)\\*\\*") {
-        result = boldRegex.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result), withTemplate: "<strong>$1</strong>")
-    }
-    if let italicRegex = try? NSRegularExpression(pattern: "(?<!\\*)\\*(?!\\*)(.+?)(?<!\\*)\\*(?!\\*)") {
-        result = italicRegex.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result), withTemplate: "<em>$1</em>")
-    }
-    if let codeRegex = try? NSRegularExpression(pattern: "`([^`]+)`") {
-        result = codeRegex.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result), withTemplate: "<code>$1</code>")
-    }
-    return result
-}
-
-/// Converts stored HTML back into clean editable Markdown using SwiftSoup DOM traversal.
-func htmlToEditableMarkdown(_ html: String) -> String {
-    guard let body = try? SwiftSoup.parseBodyFragment(html).body() else {
-        return html
-    }
-    var lines: [String] = []
-    for node in body.getChildNodes() {
-        collectEditableMarkdown(node, into: &lines)
-    }
-    return lines
-        .joined(separator: "\n\n")
-        .replacingOccurrences(of: "\\n{3,}", with: "\n\n", options: .regularExpression)
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-}
-
-private func collectEditableMarkdown(_ node: Node, into lines: inout [String]) {
-    if let textNode = node as? TextNode {
-        let t = textNode.text().trimmingCharacters(in: .whitespacesAndNewlines)
-        if !t.isEmpty { lines.append(t) }
-        return
-    }
-    guard let el = node as? Element else { return }
-    let tag = el.tagName().lowercased()
-    switch tag {
-    case "img":
-        if let src = try? el.attr("src"), src.hasPrefix("http") {
-            let alt = (try? el.attr("alt")) ?? "image"
-            lines.append("![\(alt.isEmpty ? "image" : alt)](\(src))")
-        }
-    case "figure":
-        for child in el.getChildNodes() {
-            collectEditableMarkdown(child, into: &lines)
-        }
-    case "ul", "ol":
-        let items = (try? el.select("> li").array()) ?? []
-        let rendered = items.compactMap { li -> String? in
-            let text = renderInlineMarkdown(li).trimmingCharacters(in: .whitespacesAndNewlines)
-            return text.isEmpty ? nil : "- \(text)"
-        }
-        if !rendered.isEmpty { lines.append(rendered.joined(separator: "\n")) }
-    case "blockquote":
-        let text = renderInlineMarkdown(el).trimmingCharacters(in: .whitespacesAndNewlines)
-        if !text.isEmpty { lines.append("> \(text)") }
-    case "h1", "h2", "h3":
-        let level = Int(String(tag.dropFirst())) ?? 2
-        let text = renderInlineMarkdown(el).trimmingCharacters(in: .whitespacesAndNewlines)
-        if !text.isEmpty { lines.append("\(String(repeating: "#", count: level)) \(text)") }
-    default:
-        let text = renderInlineMarkdown(el).trimmingCharacters(in: .whitespacesAndNewlines)
-        if !text.isEmpty { lines.append(text) }
-    }
-}
-
-private func renderInlineMarkdown(_ element: Element) -> String {
-    var out = ""
-    for node in element.getChildNodes() {
-        if let textNode = node as? TextNode {
-            out += textNode.getWholeText()
-        } else if let child = node as? Element {
-            let tag = child.tagName().lowercased()
-            switch tag {
-            case "br": out += "\n"
-            case "strong", "b": out += "**\(renderInlineMarkdown(child))**"
-            case "em", "i": out += "*\(renderInlineMarkdown(child))*"
-            case "code": out += "`\(renderInlineMarkdown(child))`"
-            case "a":
-                let href = (try? child.attr("href")) ?? ""
-                let label = renderInlineMarkdown(child)
-                out += href.hasPrefix("http") ? "[\(label)](\(href))" : label
-            case "img":
-                if let src = try? child.attr("src"), src.hasPrefix("http") {
-                    let alt = (try? child.attr("alt")) ?? "image"
-                    out += "\n![\(alt.isEmpty ? "image" : alt)](\(src))\n"
-                }
-            default:
-                out += renderInlineMarkdown(child)
-            }
-        }
-    }
-    return out
-}
-
-// MARK: - Structured HTML Block Parser (SwiftSoup DOM -> SwiftUI RichBlock)
+// MARK: - Structured HTML Block AST (SwiftSoup DOM -> SwiftUI RichBlock)
 
 enum RichBlock: Identifiable {
     case text(id: Int, attributed: AttributedString, style: TextBlockStyle)
@@ -283,7 +131,6 @@ enum HTMLBlockParser {
 
             case "p":
                 flushInlineBuffer()
-                // Paragraphs may contain inline <img> tags (common with CKEditor)
                 if let imgs = try? el.select("img"), !imgs.isEmpty() {
                     walkInlineWithImages(el.getChildNodes(), blocks: &blocks, nextID: &nextID)
                 } else {

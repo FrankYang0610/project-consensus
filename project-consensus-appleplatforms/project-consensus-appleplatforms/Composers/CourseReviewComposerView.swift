@@ -9,6 +9,8 @@ struct CourseReviewComposerView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(LocalizationManager.self) private var l10n
 
+    private let initialEditableContent: String
+
     @State private var onlyText: Bool
     @State private var overallRating: Double
     @State private var difficulty: String
@@ -38,8 +40,13 @@ struct CourseReviewComposerView: View {
         self.onSaved = onSaved
 
         let defaultTerm = existingReview?.term ?? course.allTerms.sorted(by: { $0.sortKey > $1.sortKey }).first
+        let editableContent = existingReview.map { htmlToEditableMarkdown($0.content) } ?? ""
+        self.initialEditableContent = editableContent
+
         _onlyText = State(initialValue: existingReview?.onlyText ?? false)
-        _overallRating = State(initialValue: (existingReview?.overallRating ?? 8.0) > 0 ? (existingReview?.overallRating ?? 8.0) : 8.0)
+        // Text-only reviews come back with overallRating == 0; fall back to 8.0 so the 1.0...10.0 slider stays in bounds if scoring is enabled.
+        let initialRating = existingReview?.overallRating ?? 8.0
+        _overallRating = State(initialValue: initialRating >= 1.0 ? min(10.0, initialRating) : 8.0)
         _difficulty = State(initialValue: existingReview?.attributes?.difficulty ?? "medium")
         _workload = State(initialValue: existingReview?.attributes?.workload ?? "moderate")
         _grading = State(initialValue: existingReview?.attributes?.grading ?? "balanced")
@@ -47,7 +54,7 @@ struct CourseReviewComposerView: View {
         _useTerm = State(initialValue: defaultTerm != nil)
         _termYear = State(initialValue: defaultTerm?.year ?? Calendar.current.component(.year, from: .now))
         _termSemester = State(initialValue: defaultTerm?.semester ?? "fall")
-        _contentText = State(initialValue: existingReview.map { htmlToEditableMarkdown($0.content) } ?? "")
+        _contentText = State(initialValue: editableContent)
         _isAnonymous = State(initialValue: existingReview?.safeIsAnonymous ?? false)
     }
 
@@ -89,7 +96,7 @@ struct CourseReviewComposerView: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
-                            Slider(value: $overallRating, in: 0.5...10.0, step: 0.5)
+                            Slider(value: $overallRating, in: 1.0...10.0, step: 0.5)
                                 .tint(.orange)
                         }
                         .padding(.vertical, 4)
@@ -265,7 +272,12 @@ struct CourseReviewComposerView: View {
     private func submit() async {
         isSubmitting = true
         errorMessage = nil
-        let html = composerTextToHTML(contentText)
+        let html: String
+        if let existingReview, contentText == initialEditableContent {
+            html = existingReview.content
+        } else {
+            html = composerTextToHTML(contentText)
+        }
         let termPayload = useTerm ? CourseReviewTerm(year: termYear, semester: termSemester) : nil
         let attrsPayload = onlyText ? nil : CourseReviewAttributes(
             difficulty: difficulty,

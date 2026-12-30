@@ -273,7 +273,7 @@ struct ForumPostView: View {
                         .liquidButtonStyle()
                 }
                 .frame(maxWidth: .infinity)
-            } else if comments.isEmpty {
+            } else if comments.isEmpty && !hasMoreComments {
                 Text(l10n.t("forum.noComments"))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -382,13 +382,14 @@ struct ForumPostView: View {
         isLoadingComments = true
         commentsError = nil
         do {
-            let response: PaginatedResponse<ForumPostComment> = try await APIService.shared.get(
-                "/forum/comments/",
-                queryItems: ["postId": post.id, "page": "1", "page_size": "20"]
-            )
-            comments = response.results.filter { !$0.safeIsDeleted }
-            hasMoreComments = response.next != nil
-            currentPage = 1
+            let result: FilteredPageResult<ForumPostComment> = try await fetchVisiblePages(
+                path: "/forum/comments/",
+                baseQuery: ["postId": post.id],
+                startPage: 1
+            ) { !$0.safeIsDeleted }
+            comments = result.items
+            hasMoreComments = result.hasMore
+            currentPage = result.lastPageLoaded
         } catch {
             commentsError = error.localizedDescription
         }
@@ -398,17 +399,16 @@ struct ForumPostView: View {
     private func loadMoreComments() async {
         guard hasMoreComments, !isLoadingComments else { return }
         isLoadingComments = true
-        let nextPage = currentPage + 1
+        let existingIds = Set(comments.map(\.id))
         do {
-            let response: PaginatedResponse<ForumPostComment> = try await APIService.shared.get(
-                "/forum/comments/",
-                queryItems: ["postId": post.id, "page": "\(nextPage)", "page_size": "20"]
-            )
-            let existingIds = Set(comments.map(\.id))
-            let newItems = response.results.filter { !$0.safeIsDeleted && !existingIds.contains($0.id) }
-            comments.append(contentsOf: newItems)
-            hasMoreComments = response.next != nil
-            currentPage = nextPage
+            let result: FilteredPageResult<ForumPostComment> = try await fetchVisiblePages(
+                path: "/forum/comments/",
+                baseQuery: ["postId": post.id],
+                startPage: currentPage + 1
+            ) { !$0.safeIsDeleted && !existingIds.contains($0.id) }
+            comments.append(contentsOf: result.items)
+            hasMoreComments = result.hasMore
+            currentPage = result.lastPageLoaded
         } catch {}
         isLoadingComments = false
     }

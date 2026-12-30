@@ -8,6 +8,8 @@ struct ForumPostComposerView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(LocalizationManager.self) private var l10n
 
+    private let initialEditableContent: String
+
     @State private var title: String
     @State private var contentText: String
     @State private var tags: [String]
@@ -22,8 +24,10 @@ struct ForumPostComposerView: View {
     init(existingPost: ForumPost? = nil, onSaved: @escaping (ForumPost) -> Void) {
         self.existingPost = existingPost
         self.onSaved = onSaved
+        let editableContent = existingPost.map { htmlToEditableMarkdown($0.content) } ?? ""
+        self.initialEditableContent = editableContent
         _title = State(initialValue: existingPost?.title ?? "")
-        _contentText = State(initialValue: existingPost.map { htmlToEditableMarkdown($0.content) } ?? "")
+        _contentText = State(initialValue: editableContent)
         _tags = State(initialValue: existingPost?.tags ?? [])
         _isAnonymous = State(initialValue: existingPost?.safeIsAnonymous ?? false)
     }
@@ -242,7 +246,12 @@ struct ForumPostComposerView: View {
     private func submit() async {
         isSubmitting = true
         errorMessage = nil
-        let html = composerTextToHTML(contentText)
+        let html: String
+        if let existingPost, contentText == initialEditableContent {
+            html = existingPost.content
+        } else {
+            html = composerTextToHTML(contentText)
+        }
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
 
         do {

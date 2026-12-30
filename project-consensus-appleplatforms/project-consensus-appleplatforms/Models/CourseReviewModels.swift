@@ -108,6 +108,35 @@ struct UpdateCourseReviewRequest: Encodable {
     let content: String
     let isAnonymous: Bool
     let term: CourseReviewTerm?
+
+    enum CodingKeys: String, CodingKey {
+        case onlyText
+        case overallRating
+        case attributes
+        case content
+        case isAnonymous
+        case term
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(onlyText, forKey: .onlyText)
+        try container.encode(content, forKey: .content)
+        try container.encode(isAnonymous, forKey: .isAnonymous)
+
+        // Backend requires omitting overallRating & attributes on text-only reviews.
+        if !onlyText {
+            try container.encodeIfPresent(overallRating, forKey: .overallRating)
+            try container.encodeIfPresent(attributes, forKey: .attributes)
+        }
+
+        // Backend preserves an omitted `term` on PATCH and clears it only on explicit `null`.
+        if let term {
+            try container.encode(term, forKey: .term)
+        } else {
+            try container.encodeNil(forKey: .term)
+        }
+    }
 }
 
 struct CreateReviewReplyRequest: Encodable {
