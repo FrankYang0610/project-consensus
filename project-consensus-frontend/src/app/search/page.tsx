@@ -89,7 +89,7 @@ function SearchContent() {
     <div className="max-w-4xl mx-auto">
         {/* Header */}
         <div className="mb-6">
-          <h1 className="text-3xl font-bold mb-2">
+          <h1 className="text-2xl sm:text-3xl font-bold wrap-anywhere mb-2">
             {t('search.resultsFor', { query })}
           </h1>
           {totalCount !== null && (
@@ -135,7 +135,7 @@ function SearchContent() {
             <h2 className="text-xl font-semibold mb-2">
               {t('search.noResults')}
             </h2>
-            <p className="text-muted-foreground">
+            <p className="text-muted-foreground wrap-anywhere">
               {t('search.noResultsForQuery', { query })}
             </p>
           </div>

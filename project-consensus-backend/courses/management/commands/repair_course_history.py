@@ -6,6 +6,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
 from core.catalog_sync import write_private
+from core.management.catalog_plans import add_plan_arguments, validate_plan_options
 from courses.services.course_history import repair_history
 from courses.services.course_release import CourseSyncError, unique_object
 
@@ -16,25 +17,17 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("--source", type=Path, required=True)
         parser.add_argument("--expected-sha256", required=True)
-        parser.add_argument("--database", choices=tuple(settings.DATABASES), default="default")
-        parser.add_argument("--plan-out", type=Path)
-        parser.add_argument("--apply-plan", type=Path)
         parser.add_argument(
             "--approve-active", action="append", type=UUID, default=[], metavar="COURSE_UUID",
             help="Approve one reviewed historical roster and refresh teacher scores. Repeat per course.",
         )
-        parser.add_argument("--json", action="store_true")
-        mode = parser.add_mutually_exclusive_group()
-        mode.add_argument("--dry-run", action="store_true")
-        mode.add_argument("--apply", action="store_true")
+        add_plan_arguments(parser, databases=tuple(settings.DATABASES))
 
     def handle(self, *args, **options):
-        apply = options["apply"]
-        if apply != bool(options["apply_plan"]) or (apply and options["plan_out"]):
-            raise CommandError("Use --plan-out to preview, or --apply --apply-plan to write.")
+        validate_plan_options(options)
         try:
             reviewed = None
-            if apply:
+            if options["apply"]:
                 reviewed = json.loads(options["apply_plan"].read_bytes(), object_pairs_hook=unique_object)
                 if not isinstance(reviewed, dict):
                     raise CommandError("Expected a reviewed plan object.")

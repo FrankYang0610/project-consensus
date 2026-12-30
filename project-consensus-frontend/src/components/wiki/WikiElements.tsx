@@ -65,7 +65,7 @@ export const wikiComponents = {
     />
   ),
   table: (props: React.TableHTMLAttributes<HTMLTableElement>) => (
-    <div className="my-4 w-full overflow-x-auto">
+    <div className="table-wrapper w-full">
       <table {...props} className={"w-full border-collapse text-sm " + (props.className ?? '')} />
     </div>
   ),

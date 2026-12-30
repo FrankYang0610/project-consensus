@@ -30,14 +30,14 @@ export default function AboutPage() {
   return (
     <>
       <SiteNavigation />
-      <main className="mx-auto max-w-5xl p-8 space-y-8">
+      <main className="mx-auto max-w-5xl p-4 sm:p-8 space-y-8 wrap-anywhere">
         <div className="space-y-2">
           <h1 className="text-4xl font-semibold tracking-tight">{t('about.title')}</h1>
           <p className="text-sm text-muted-foreground">{t('about.subtitle')}</p>
         </div>
 
 
-        <div className="grid gap-6 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
           <Card>
             <CardHeader>
               <CardTitle>{t('about.whatIsTitle')}</CardTitle>
@@ -63,7 +63,7 @@ export default function AboutPage() {
             <CardContent className="space-y-3">
               <p className="text-sm">{t('about.repositoryContent')}</p>
             </CardContent>
-            <CardFooter className="gap-3">
+            <CardFooter className="flex-wrap gap-3">
               <Button asChild>
                 <a href="https://github.com/FrankYang0610/project-consensus" target="_blank" rel="noopener noreferrer">{t('about.githubRepository')}</a>
               </Button>

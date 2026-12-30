@@ -33,6 +33,8 @@
 
 ## 本地维护与重新导出
 
+[身份规则](services/teacher_identity.py)和[锁定与写入](services/teacher_sync.py)供两条路径共用。[本地匹配](services/teacher_matching.py)处理原始名单和审核决定。[正式导入](services/teacher_release_sync.py)直接核验发行包和当前数据库中的身份与归属。
+
 | 任务 | 本地入口 |
 | --- | --- |
 | 冻结新名单，核对路径、数量和逐文件哈希 | [prepare_teacher_source](management/commands/prepare_teacher_source.py) |

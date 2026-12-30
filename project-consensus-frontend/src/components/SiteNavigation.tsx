@@ -99,7 +99,7 @@ ListItem.displayName = 'ListItem';
  */
 const customNavigationMenuTriggerStyle = () => cn(
   navigationMenuTriggerStyle(),
-  "h-12 px-6 text-base font-medium"
+  "h-12 px-3 @min-[96rem]:px-6 text-base font-medium"
 );
 
 /**
@@ -118,13 +118,15 @@ export function SiteNavigation({ showBackButton = false, onBackClick }: SiteNavi
   // Auth状态 / Auth status
   const { isLoggedIn, isLoading, openLoginModal, sessionError, retrySession } = useApp();
   const accountMenu = isLoggedIn ? <UserMenu /> : (
-    <Button variant="outline" size="sm" onClick={sessionError ? retrySession : openLoginModal}>
+    <Button variant="outline" size="sm" className="max-md:min-h-10" onClick={sessionError ? retrySession : openLoginModal}>
       {sessionError ? t('common.loadFailedRetry') : t('auth.login')}
     </Button>
   );
 
   // Controls mobile menu open/close state
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+
+  const closeMobileMenu = () => setIsMobileMenuOpen(false);
 
   // Controls mobile dropdown expansion states
   // Uses object to store multiple dropdown states
@@ -196,30 +198,30 @@ export function SiteNavigation({ showBackButton = false, onBackClick }: SiteNavi
 
   return (
     <nav className={cn(
-      // Sticky positioning at top, z-index ensures it stays above other content
-      "sticky top-0 z-50 w-full",
+      // The search box (48rem) and full menu (80rem) need room at larger text sizes too.
+      "@container sticky top-0 z-50 w-full",
       // Border and background: semi-transparent background with blur effect
       "border-b bg-background/95 backdrop-blur",
       // For browsers supporting backdrop-filter, use more transparent background
       "supports-[backdrop-filter]:bg-background/60"
     )}>
       {/* Main navigation container - max width constraint and centered */}
-      <div className="grid grid-cols-[auto_1fr_auto] h-14 md:h-20 items-center px-6 lg:px-8 xl:px-12 2xl:px-16">
+      <div className="flex h-14 @7xl:h-20 items-center justify-between gap-2 px-3 sm:px-6 @7xl:px-8 @min-[96rem]:px-16">
 
         {/* Logo area - click to return home */}
-        <div className="flex items-center">
+        <div className="flex min-w-0 items-center">
           {showBackButton && (
             <button
               onClick={onBackClick}
-              className="mr-4 p-2 hover:bg-accent rounded-md transition-colors"
+              className="mr-1 sm:mr-3 shrink-0 p-2.5 hover:bg-accent rounded-md transition-colors"
               aria-label="Go back"
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
           )}
-          <Link href="/" className="flex items-center space-x-2">
+          <Link href="/" className="min-w-0" onClick={closeMobileMenu}>
             <Image
-              className="dark:invert w-[150px] h-[40px] md:w-[225px] md:h-[60px]"
+              className="dark:invert h-auto w-[150px] sm:w-[168px] @7xl:w-[180px] @min-[96rem]:w-[225px]"
               src="/project-consensus-icon.svg"
               alt="polyu.life-icon"
               width={225}
@@ -228,7 +230,7 @@ export function SiteNavigation({ showBackButton = false, onBackClick }: SiteNavi
             />
           </Link>
           {/* Desktop navigation menu - moved next to logo and left-aligned */}
-          <NavigationMenu className="hidden md:flex ml-6">
+          <NavigationMenu className="hidden @7xl:flex ml-4 @min-[96rem]:ml-6">
             <NavigationMenuList className="gap-2">
 
               {/* Home navigation item - simple link without dropdown */}
@@ -253,7 +255,7 @@ export function SiteNavigation({ showBackButton = false, onBackClick }: SiteNavi
 
               {/* Courses/Teachers navigation item - dropdown with browse options */}
               <NavigationMenuItem>
-                <NavigationMenuTrigger className="h-12 px-6 text-base font-medium">
+                <NavigationMenuTrigger className="h-12 px-3 @min-[96rem]:px-6 text-base font-medium">
                   {t('navigation.coursesTeachers')}
                 </NavigationMenuTrigger>
                 <NavigationMenuContent>
@@ -283,7 +285,7 @@ export function SiteNavigation({ showBackButton = false, onBackClick }: SiteNavi
               {/* [More] navigation item - includes dropdown menu */}
               <NavigationMenuItem>
                 {/* Trigger button - shows dropdown on click or hover */}
-                <NavigationMenuTrigger className="h-12 px-6 text-base font-medium">
+                <NavigationMenuTrigger className="h-12 px-3 @min-[96rem]:px-6 text-base font-medium">
                   {t('navigation.more')}
                 </NavigationMenuTrigger>
                 {/* Dropdown content container */}
@@ -327,19 +329,19 @@ export function SiteNavigation({ showBackButton = false, onBackClick }: SiteNavi
         
 
         {/* Right side - Search bar, login, and mobile menu button */}
-        <div className="flex justify-end items-center gap-4 col-start-3 justify-self-end">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2 @min-[96rem]:gap-4">
           {/* Search bar - visible on larger screens */}
-          <SearchBar className="hidden lg:flex" placeholder={t('search.placeholder')} />
+          <SearchBar className="hidden @3xl:block @3xl:w-48 @5xl:w-64 @7xl:w-48 @min-[96rem]:w-64" onNavigate={closeMobileMenu} />
 
           {/* Notifications + Theme toggle */}
           <NotificationBell />
-          <div className="hidden md:block">
+          <div className="hidden @3xl:block">
             <ThemeToggle />
           </div>
 
           {/* Language Switcher - visible on larger screens (hidden after login) */}
           {!isLoggedIn && (
-            <div className="hidden md:block">
+            <div className="hidden @7xl:block">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="outline" size="sm" className="flex items-center gap-2 h-9 px-3">
@@ -369,15 +371,17 @@ export function SiteNavigation({ showBackButton = false, onBackClick }: SiteNavi
           )}
 
           {/* User authentication component - visible on larger screens */}
-          <div className="hidden md:block">
+          <div className="hidden @3xl:block">
             {!isLoading && accountMenu}
           </div>
 
           {/* Mobile menu button - only visible on small screens */}
           <button
-            className="md:hidden p-2 hover:bg-accent rounded-md transition-colors"
+            className="@7xl:hidden p-2 hover:bg-accent rounded-md transition-colors"
             onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
             aria-label="Toggle menu"
+            aria-expanded={isMobileMenuOpen}
+            aria-controls={isMobileMenuOpen ? "mobile-navigation" : undefined}
           >
             {/* Show different icon based on menu state */}
             {isMobileMenuOpen ? <X size={24} /> : <Menu size={24} />}
@@ -387,12 +391,11 @@ export function SiteNavigation({ showBackButton = false, onBackClick }: SiteNavi
 
       {/* Mobile navigation menu - only visible on mobile when menu is open */}
       {isMobileMenuOpen && (
-        <div className="md:hidden border-t bg-background">
-          <div className="container px-4 py-2 space-y-1">
+        <div id="mobile-navigation" className="@7xl:hidden max-h-[calc(100dvh-3.5rem-1px)] overflow-y-auto overscroll-contain border-t bg-background pb-[env(safe-area-inset-bottom)]">
+          <div className="mx-auto max-w-3xl px-4 py-2 space-y-1">
 
-            {/* Mobile: Search + Login inline */}
-            <div className="py-2 flex items-center gap-2">
-              <SearchBar className="flex-1" showMobileVersion={true} placeholder={t('search.placeholder')} />
+            <div className="@3xl:hidden py-2 flex flex-wrap items-center justify-between gap-2">
+              <SearchBar className="w-full" onNavigate={closeMobileMenu} />
               <ThemeToggle />
               {!isLoading && accountMenu}
             </div>
@@ -401,7 +404,7 @@ export function SiteNavigation({ showBackButton = false, onBackClick }: SiteNavi
             <Link
               href="/"
               className="block py-3 px-2 text-sm font-medium hover:bg-accent rounded-md transition-colors"
-              onClick={() => setIsMobileMenuOpen(false)} // Close menu after click
+              onClick={closeMobileMenu}
             >
               {t('navigation.forum')}
             </Link>
@@ -410,7 +413,7 @@ export function SiteNavigation({ showBackButton = false, onBackClick }: SiteNavi
             <Link
               href="/courses/latest-reviews"
               className="block py-3 px-2 text-sm font-medium hover:bg-accent rounded-md transition-colors"
-              onClick={() => setIsMobileMenuOpen(false)} // Close menu after click
+              onClick={closeMobileMenu}
             >
               {t('courses.latestReviews.title')}
             </Link>
@@ -420,6 +423,7 @@ export function SiteNavigation({ showBackButton = false, onBackClick }: SiteNavi
               {/* Courses/Teachers collapse button */}
               <button
                 className="flex items-center justify-between w-full py-3 px-2 text-sm font-medium hover:bg-accent rounded-md transition-colors"
+                aria-expanded={mobileDropdowns.courses}
                 onClick={() => toggleMobileDropdown('courses')}
               >
                 <span>{t('navigation.coursesTeachers')}</span>
@@ -438,7 +442,7 @@ export function SiteNavigation({ showBackButton = false, onBackClick }: SiteNavi
                   <Link
                     href="/courses"
                     className="block py-2 px-3 text-sm hover:bg-accent rounded-md transition-colors"
-                    onClick={() => setIsMobileMenuOpen(false)}
+                    onClick={closeMobileMenu}
                   >
                     <div className="font-medium">{t('navigation.browseCourses')}</div>
                     <div className="text-xs text-muted-foreground mt-1">
@@ -448,7 +452,7 @@ export function SiteNavigation({ showBackButton = false, onBackClick }: SiteNavi
                   <Link
                     href="/teachers"
                     className="block py-2 px-3 text-sm hover:bg-accent rounded-md transition-colors"
-                    onClick={() => setIsMobileMenuOpen(false)}
+                    onClick={closeMobileMenu}
                   >
                     <div className="font-medium">{t('navigation.browseTeachers')}</div>
                     <div className="text-xs text-muted-foreground mt-1">
@@ -458,7 +462,7 @@ export function SiteNavigation({ showBackButton = false, onBackClick }: SiteNavi
                   <Link
                     href="/courses/advanced-search"
                     className="block py-2 px-3 text-sm hover:bg-accent rounded-md transition-colors"
-                    onClick={() => setIsMobileMenuOpen(false)}
+                    onClick={closeMobileMenu}
                   >
                     <div className="font-medium">{t('navigation.advancedSearch')}</div>
                     <div className="text-xs text-muted-foreground mt-1">
@@ -474,6 +478,7 @@ export function SiteNavigation({ showBackButton = false, onBackClick }: SiteNavi
               {/* More collapse button */}
               <button
                 className="flex items-center justify-between w-full py-3 px-2 text-sm font-medium hover:bg-accent rounded-md transition-colors"
+                aria-expanded={mobileDropdowns.more}
                 onClick={() => toggleMobileDropdown('more')}
               >
                 <span>{t('navigation.more')}</span>
@@ -494,7 +499,7 @@ export function SiteNavigation({ showBackButton = false, onBackClick }: SiteNavi
                       key={item.title}
                       href={item.href}
                       className="block py-2 px-3 text-sm hover:bg-accent rounded-md transition-colors"
-                      onClick={() => setIsMobileMenuOpen(false)}
+                      onClick={closeMobileMenu}
                     >
                       <div className="font-medium">{item.title}</div>
                       <div className="text-xs text-muted-foreground mt-1">
@@ -507,7 +512,7 @@ export function SiteNavigation({ showBackButton = false, onBackClick }: SiteNavi
                       key={item.title}
                       href={item.href}
                       className="block py-2 px-3 text-sm hover:bg-accent rounded-md transition-colors"
-                      onClick={() => setIsMobileMenuOpen(false)}
+                      onClick={closeMobileMenu}
                     >
                       <div className="font-medium">{item.title}</div>
                       <div className="text-xs text-muted-foreground mt-1">
@@ -519,7 +524,7 @@ export function SiteNavigation({ showBackButton = false, onBackClick }: SiteNavi
                   <Link
                     href="/about"
                     className="block py-2 px-3 text-sm hover:bg-accent rounded-md transition-colors"
-                    onClick={() => setIsMobileMenuOpen(false)}
+                    onClick={closeMobileMenu}
                   >
                     <div className="font-medium">{t('menu.about')}</div>
                     <div className="text-xs text-muted-foreground mt-1">
@@ -536,6 +541,7 @@ export function SiteNavigation({ showBackButton = false, onBackClick }: SiteNavi
               {/* Language collapse button */}
               <button
                 className="flex items-center justify-between w-full py-3 px-2 text-sm font-medium hover:bg-accent rounded-md transition-colors"
+                aria-expanded={mobileDropdowns.language}
                 onClick={() => toggleMobileDropdown('language')}
               >
                 <span>{t('navigation.language')}</span>

@@ -354,7 +354,7 @@ class TeacherReleaseTests(SourceMixin, TransactionTestCase):
         path = self.path.with_name("plan.json")
         args = ["sync_teacher_release", "--source", self.path, "--expected-sha256", sha]
         call_command(*args, "--dry-run", "--plan-out", path, stdout=StringIO())
-        with patch("teachers.services.teacher_release_sync.invalidate_teacher_directory", side_effect=RuntimeError):
+        with patch("teachers.services.teacher_sync.invalidate_teacher_directory", side_effect=RuntimeError):
             with self.assertRaisesRegex(CommandError, "committed"):
                 call_command(*args, "--apply", "--apply-plan", path, stdout=StringIO())
         self.assertEqual(Teacher.objects.get().department, "New")

@@ -379,3 +379,179 @@ class CourseReleaseTests(CourseReleaseFixture, TransactionTestCase):
         )
         self.assertEqual(CourseReview.objects.get().content, "Concurrent review")
         self.assertEqual(CourseVote.objects.get().value, CourseVote.Value.RECOMMEND)
+
+
+class CourseReplayTests(CourseReleaseFixture, TransactionTestCase):
+    def setUp(self):
+        super().setUp()
+        self.source = self.load()
+        result = self.apply(self.source, synchronize_courses(self.source))
+        self.run = CatalogSyncRun.objects.get(pk=result.run_id)
+
+    def add_namesake(self, department="Department B"):
+        # A later release explicitly reviewed the existing instructor in A.
+        namesakes = Teacher.objects.exclude(pk=self.teacher.pk).values_list(
+            "name", "email", "department"
+        )
+        person = instructor(
+            "Instructor New", "roster", department=department,
+            namesakes_sha256=content_hash(sorted(namesakes)),
+        )
+        section = deepcopy(self.section)
+        section["subjects"][0]["metadata"]["subject_code"] = "SECOND234"
+        section["subjects"][0]["teacher_sets"] = [[key(person)]]
+        document = {**self.document, "teachers": {key(person): person}, "terms": {"20262": section}}
+        source = self.load("20262", document)
+        return self.apply(source, synchronize_courses(source))
+
+    def test_later_reviewed_namesake_does_not_reopen_a_completed_term(self):
+        self.add_namesake()
+        before = set(Course.teachers.through.objects.values_list("course_id", "teacher_id"))
+        preview = synchronize_courses(self.source)
+        self.assertEqual(preview.as_dict()["verified_run"], str(self.run.pk))
+        self.assertEqual(preview.counts["course_unchanged"], 3)
+        self.assertIsNone(self.apply(self.source, preview).run_id)
+        self.assertEqual(CatalogSyncRun.objects.count(), 2)
+        self.assertSetEqual(before, set(Course.teachers.through.objects.values_list("course_id", "teacher_id")))
+        # An unprocessed term and a different file still require fresh review.
+        with self.assertRaisesRegex(CourseSyncError, "namesake"):
+            synchronize_courses(self.load("20261"))
+        self.document["source"]["archive_sha256"] = "a" * 64
+        with self.assertRaisesRegex(CourseSyncError, "namesake"):
+            synchronize_courses(self.load())
+
+    def test_two_later_reviews_preserve_the_original_identity(self):
+        self.add_namesake()
+        self.add_namesake("Department C")
+        preview = synchronize_courses(self.source)
+        self.assertEqual(preview.verified_run, str(self.run.pk))
+        self.assertEqual(preview.counts["course_unchanged"], 3)
+        self.assertEqual(Teacher.objects.count(), 4)
+
+    def test_replay_only_checks_the_selected_term_but_new_import_checks_everyone(self):
+        first = deepcopy(self.document)
+        course = first["terms"]["20253"]["subjects"][0]
+        course["metadata"]["subject_code"] = "EARLY123"
+        course["teacher_sets"] = [[key(self.a)]]
+        source = self.load(document=first)
+        run = self.apply(source, synchronize_courses(source))
+        Teacher.objects.create(name=self.b["name"], department="Unreviewed")
+        self.assertEqual(synchronize_courses(source).verified_run, run.run_id)
+        with self.assertRaisesRegex(CourseSyncError, "namesake"):
+            synchronize_courses(self.load("20261", first))
+
+    def test_replay_cannot_hide_changed_identifier_ownership(self):
+        self.add_namesake()
+        Teacher.objects.create(name="Another Person", department="Other", email=self.b["email"])
+        with self.assertRaisesRegex(CourseSyncError, "Identifier already belongs"):
+            synchronize_courses(self.source)
+
+    def test_subsequent_unreviewed_or_same_department_namesake_still_blocks(self):
+        self.add_namesake()
+        other = Teacher.objects.create(name="Instructor New", department="Third department")
+        with self.assertRaisesRegex(CourseSyncError, "namesake"):
+            synchronize_courses(self.source)
+        Teacher.objects.filter(pk=other.pk).update(department=self.b["department"])
+        with self.assertRaisesRegex(CourseSyncError, "namesake"):
+            synchronize_courses(self.source)
+
+    def test_later_namesake_requires_intact_review_evidence_and_completed_cache(self):
+        run = self.add_namesake()
+        change = CatalogSyncChange.objects.get(run_id=run.run_id, model_label="teachers.teacher")
+        change.run.postprocess_status = "failed"
+        change.run.save(update_fields=["postprocess_status"])
+        with self.assertRaisesRegex(CourseSyncError, "namesake"):
+            synchronize_courses(self.source)
+        change.run.postprocess_status = "completed"
+        change.run.save(update_fields=["postprocess_status"])
+        change.evidence["source"]["namesakes_sha256"] = "0" * 64
+        change.save(update_fields=["evidence"])
+        with self.assertRaisesRegex(CourseSyncError, "namesake"):
+            synchronize_courses(self.source)
+
+    def test_replay_blocks_lost_term_or_roster_after_preview(self):
+        plan = synchronize_courses(self.source)
+        self.course.refresh_from_db()
+        Course.objects.filter(pk=self.course.pk).update(terms=self.course.terms[:1])
+        with self.assertRaisesRegex(CourseSyncError, "offering"):
+            self.apply(self.source, plan)
+        Course.objects.filter(pk=self.course.pk).update(terms=self.course.terms)
+        self.course.teachers.clear()
+        with self.assertRaisesRegex(CourseSyncError, "offering"):
+            synchronize_courses(self.source)
+        self.assertEqual(CatalogSyncRun.objects.count(), 1)
+
+    def test_replay_keeps_later_metadata_but_requires_original_terms(self):
+        self.document["terms"]["20261"]["subjects"][0]["metadata"]["title"] = "New title"
+        later = self.load("20261")
+        self.apply(later, synchronize_courses(later))
+        self.assertEqual(synchronize_courses(self.source).counts["course_unchanged"], 3)
+        self.course.refresh_from_db()
+        self.assertEqual(self.course.title, "New title")
+        Course.objects.filter(pk=self.course.pk).update(terms=self.course.terms[1:])
+        with self.assertRaisesRegex(CourseSyncError, "offering"):
+            synchronize_courses(self.source)
+
+    def test_same_course_identity_on_a_replacement_uuid_is_not_a_replay(self):
+        self.course.refresh_from_db()
+        original = self.course.pk
+        self.course.pk = None
+        self.course.save()
+        self.course.teachers.add(self.teacher)
+        Course.objects.filter(pk=original).update(merged_into=self.course)
+        with self.assertRaisesRegex(CourseSyncError, "offering"):
+            synchronize_courses(self.source)
+
+    def test_replay_rejects_missing_creation_ledger_and_tampered_plan(self):
+        self.run.changes.filter(model_label="courses.course", before={}).first().delete()
+        with self.assertRaisesRegex(CourseSyncError, "offering"):
+            synchronize_courses(self.source)
+        self.run.plan["payload"]["courses"].clear()
+        self.run.save(update_fields=["plan"])
+        with self.assertRaisesRegex(CourseSyncError, "fingerprint"):
+            synchronize_courses(self.source)
+
+    def test_replay_requires_the_original_recorded_teacher_set(self):
+        change = self.run.changes.filter(model_label="courses.course", before={}).first()
+        change.after["teachers"] = []
+        change.save(update_fields=["after"])
+        with self.assertRaisesRegex(CourseSyncError, "offering"):
+            synchronize_courses(self.source)
+
+    def test_namesake_creation_must_match_its_recorded_identity(self):
+        run = self.add_namesake()
+        change = CatalogSyncChange.objects.get(run_id=run.run_id, model_label="teachers.teacher")
+        change.after["department"] = "Different department"
+        change.save(update_fields=["after"])
+        with self.assertRaisesRegex(CourseSyncError, "namesake"):
+            synchronize_courses(self.source)
+
+    def test_replay_still_binds_its_preview_to_the_current_database(self):
+        preview = synchronize_courses(self.source)
+        with patch.dict("os.environ", CATALOG_TARGET_REALM="restored-copy"):
+            self.assertEqual(synchronize_courses(self.source).verified_run, str(self.run.pk))
+            with self.assertRaisesRegex(CommandError, "database_identity"):
+                self.apply(self.source, preview)
+        self.assertEqual(CatalogSyncRun.objects.count(), 1)
+
+    def test_another_catalog_cannot_use_the_original_receipt(self):
+        CatalogDatabaseIdentity.objects.update(identity="00000000-0000-4000-8000-000000000001")
+        with self.assertRaisesRegex(CourseSyncError, "catalog"):
+            synchronize_courses(self.source)
+
+    def test_replay_cannot_restore_a_compensated_change(self):
+        change = self.run.changes.get(object_id=str(self.course.pk))
+        change.compensated_fields = ["title"]
+        change.save(update_fields=["compensated_fields"])
+        with self.assertRaisesRegex(CourseSyncError, "offering"):
+            synchronize_courses(self.source)
+
+    def test_duplicate_receipts_or_failed_cache_cannot_signal_success(self):
+        self.run.postprocess_status = "failed"
+        self.run.save(update_fields=["postprocess_status"])
+        with self.assertRaisesRegex(CourseSyncError, "incomplete"):
+            synchronize_courses(self.source)
+        self.run.pk = None
+        self.run.save()
+        with self.assertRaisesRegex(CourseSyncError, "Multiple"):
+            synchronize_courses(self.source)

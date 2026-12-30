@@ -269,7 +269,7 @@ function SettingsForm({ user }: { user: User }) {
                     <Info className="h-4 w-4" />
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent side="right" align="start" sideOffset={4} className="w-64">
+                <DropdownMenuContent align="start" className="w-64">
                   <div className="p-2 text-xs text-muted-foreground">
                     {t('pronouns.info')}
                   </div>

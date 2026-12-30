@@ -2,18 +2,15 @@
 from collections import defaultdict
 from copy import copy, deepcopy
 
-from django.db import connections
-
 from core.catalog_sync import (
-    assert_reviewed_plan, catalog_transaction, commit_cache, content_hash,
+    assert_reviewed_plan, catalog_transaction, content_hash,
     ensure_catalog_ready, seal_plan,
 )
 from core.models import CatalogSyncRun
 from teachers.models import Teacher, TeacherAppointmentEvidence, TeacherSourceBinding
 from teachers.services.teacher_release import CONTEXT, catalog_guard, owner_index, owner_key, verify_directory_creations
-from teachers.services.teacher_source import TeacherSyncError, name_tokens
-from teachers.services.teacher_sync import _teacher_identifiers, write_teacher_plan
-from teachers.services.teachers_stats import invalidate_teacher_directory
+from teachers.services.teacher_identity import teacher_identifiers, TeacherSyncError, name_tokens
+from teachers.services.teacher_sync import lock_teachers, write_teacher_plan
 
 
 def _resolve(teachers, data):
@@ -40,7 +37,7 @@ def _resolve(teachers, data):
         if pk in matched or owner_key(prior) != row["key"]:
             conflicts.append(f"{pk}: conflicting or changed identity")
         if row["origin"] == "directory":
-            if not any(_teacher_identifiers(prior).values()):
+            if not any(teacher_identifiers(prior).values()):
                 conflicts.append(f"{pk}: no strong identifier")
         else:
             if catalog_guard(prior) != row["catalog_guard"]:
@@ -165,9 +162,7 @@ def _write(plan, teachers, binding_ids, database):
         if not any(counts.values()):
             continue
         subplan = seal_plan(kind, database, source, {**part, "counts": counts})
-        run = write_teacher_plan(subplan, teachers, binding_ids, database)
-        commit_cache(run, invalidate_teacher_directory, database)
-        runs.append(run)
+        runs.append(write_teacher_plan(subplan, teachers, binding_ids, database))
     return runs
 
 
@@ -178,12 +173,7 @@ def sync_release(data, sha, database="default", reviewed=None):
         plan, _ = _plan(data, sha, {str(t.pk): t for t in teachers}, database)
         return plan, []
     with catalog_transaction(database, protect_teacher_identity=True):
-        locked = teachers.filter(pk__in=reviewed["payload"]["identity_state"])
-        if connections[database].vendor == "postgresql":
-            locked = locked.select_for_update(no_key=True, nowait=True)
-        else:
-            locked = locked.select_for_update()
-        targets = {str(t.pk): t for t in locked}
+        targets = lock_teachers(database, reviewed["payload"]["identity_state"], nowait=True)
         # Check competing identifiers outside the write set as well.
         current = {str(t.pk): t for t in teachers}
         plan, ids = _plan(data, sha, current, database)

@@ -11,7 +11,7 @@ from django.core.management.base import CommandError
 from django.test import TestCase
 
 from courses.models import Course
-from courses.tests._fixtures import make_course_record, write_json_source
+from courses.tests._fixtures import make_course_record, make_release, write_json_source
 from teachers.models import Teacher
 
 
@@ -21,10 +21,10 @@ class SyncCoursesCommandTests(TestCase):
         self._source_directory = tempfile.TemporaryDirectory()
         self.addCleanup(self._source_directory.cleanup)
 
-    def write_source(self, records: list[dict]) -> tuple[Path, str]:
+    def write_source(self, records) -> tuple[Path, str]:
         return write_json_source(
             Path(self._source_directory.name) / "courses.json",
-            records,
+            make_release(records),
         )
 
     @staticmethod
@@ -135,8 +135,7 @@ class SyncCoursesCommandTests(TestCase):
         )
 
     def test_json_validation_failure_is_structured_and_nonzero(self) -> None:
-        invalid = make_course_record(subject_code="ZZSYNC9421")
-        invalid["subject_title"] = ""
+        invalid = make_course_record(subject_code="ZZSYNC9421", title="")
         path, checksum = self.write_source([invalid])
         stdout = StringIO()
 
@@ -152,4 +151,14 @@ class SyncCoursesCommandTests(TestCase):
         self.assertEqual(report["mode"], "dry-run")
         self.assertEqual(report["counts"]["errors"], 1)
         self.assertEqual(report["collisions"], [])
-        self.assertIn("subject code and title", report["errors"][0])
+        self.assertIn("Invalid or repeated subject", report["errors"][0])
+
+    def test_source_is_required_and_raw_array_cannot_be_applied(self):
+        with self.assertRaisesRegex(CommandError, "--source"):
+            call_command("sync_courses", "--term", "20253", "--expected-sha256", "0" * 64,
+                         "--expected-records", "1")
+        path, sha = write_json_source(Path(self._source_directory.name) / "raw.json", [])
+        plan, _ = write_json_source(path.with_suffix(".plan"), {})
+        with self.assertRaisesRegex(CommandError, "reviewed course release"):
+            call_command("sync_courses", *self.base_arguments(path, sha), "--apply", "--apply-plan", str(plan),
+                         "--expect-course-created", "0", "--expect-course-updated", "0", "--expect-teacher-created", "0")

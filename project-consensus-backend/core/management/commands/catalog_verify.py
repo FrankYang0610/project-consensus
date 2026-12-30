@@ -14,7 +14,7 @@ from django.core.serializers.json import DjangoJSONEncoder
 from django.db.models import DateTimeField
 from django.utils.dateparse import parse_datetime
 
-from core.catalog_sync import content_hash
+from core.catalog_sync import plan_fingerprint
 from courses.models import Course
 from courses.serializers import CourseSerializer
 from courses.services.course_aggregates import rating_mismatches
@@ -65,8 +65,7 @@ def ledger_value(obj, field):
 def reviewed_history(run, database):
     """Resolve new instructor UUIDs from the same run as the sealed repair plan."""
     plan = run.plan
-    unsigned = {key: value for key, value in plan.items() if key != "fingerprint"}
-    if plan.get("kind") != HISTORY_KIND or plan.get("fingerprint") != content_hash(unsigned):
+    if plan.get("kind") != HISTORY_KIND or plan.get("fingerprint") != plan_fingerprint(plan):
         raise CommandError(f"Invalid course history plan for run {run.pk}")
     created = dict(
         run.changes.using(database).filter(model_label="teachers.teacher", before={})

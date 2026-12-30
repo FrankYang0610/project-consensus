@@ -74,7 +74,7 @@ export function CourseReviewReplyCard({
 
           {/* Content */}
           <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2 mb-0.5">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-0.5 wrap-anywhere">
               {reply.isAnonymous ? (
                 <span className="font-medium text-sm text-muted-foreground">
                   {displayName}

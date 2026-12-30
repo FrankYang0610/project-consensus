@@ -33,7 +33,7 @@ function ResourceLink({ href }: { href: string }) {
   const { copy, isCopySuccess, copyFailed } = useClipboard();
   return (
     <div className="space-y-2">
-      <div className="flex gap-2 sm:justify-end">
+      <div className="flex flex-wrap gap-2 sm:justify-end">
         <Button variant="outline" size="sm" onClick={() => copy(href)} aria-live="polite">
           {t(isCopySuccess ? 'post.copied' : 'resources.copyLink')}
         </Button>
@@ -52,7 +52,7 @@ export default function ResourcesPage() {
   return (
     <>
       <SiteNavigation />
-      <main className="mx-auto max-w-5xl p-8 space-y-6">
+      <main className="mx-auto max-w-5xl p-4 sm:p-8 space-y-6">
         <div className="space-y-2">
           <h1 className="text-3xl font-semibold tracking-tight">
             {t("menu.resources")}

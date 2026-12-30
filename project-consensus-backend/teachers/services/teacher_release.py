@@ -11,8 +11,7 @@ from django.core.exceptions import ValidationError
 from core.catalog_sync import content_hash, write_private
 from core.models import CatalogSyncChange
 from teachers.models import Teacher
-from teachers.services.teacher_source import PROFILE_FIELDS, TeacherSyncError, name_tokens, personal_profile_identifier
-from teachers.services.teacher_sync import _teacher_identifiers
+from teachers.services.teacher_identity import teacher_identifiers, PROFILE_FIELDS, TeacherSyncError, name_tokens, personal_profile_identifier
 
 SCHEMA = "teacher-update-v1"
 CONTEXT = ("name", "email", "department")
@@ -26,7 +25,7 @@ def context(teacher):
 
 def owner_key(teacher):
     """An archived UUID is meaningful only on the machine that produced it."""
-    return content_hash([context(teacher), _teacher_identifiers(teacher)])
+    return content_hash([context(teacher), teacher_identifiers(teacher)])
 
 
 def catalog_guard(teacher):
@@ -84,7 +83,7 @@ def owner_index(teachers, watched):
     """Include unbound people and identifiers with no current owner in the comparison."""
     owners = {key: [] for key in watched}
     for teacher in teachers:
-        identifiers = _teacher_identifiers(teacher)
+        identifiers = teacher_identifiers(teacher)
         identifiers["name"] = name_tokens(teacher.name)
         keys = {content_hash([kind, value]) for kind, value in identifiers.items() if value}
         for key in keys.intersection(owners):

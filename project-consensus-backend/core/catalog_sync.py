@@ -216,6 +216,10 @@ def database_identity(database="default"):
     return f"{identity.identity}:{content_hash(endpoint)[:24]}"
 
 
+def plan_fingerprint(plan):
+    return content_hash({key: value for key, value in plan.items() if key != "fingerprint"})
+
+
 def seal_plan(kind, database, source, payload):
     plan = {
         "version": 1,
@@ -225,15 +229,14 @@ def seal_plan(kind, database, source, payload):
         "code_version": code_version(),
         "payload": payload,
     }
-    plan["fingerprint"] = content_hash(plan)
+    plan["fingerprint"] = plan_fingerprint(plan)
     return plan
 
 
 def assert_reviewed_plan(reviewed, current):
     if not isinstance(reviewed, dict):
         raise CommandError("Reviewed plan must be a JSON object.")
-    unsealed = {key: value for key, value in reviewed.items() if key != "fingerprint"}
-    if reviewed.get("fingerprint") != content_hash(unsealed):
+    if reviewed.get("fingerprint") != plan_fingerprint(reviewed):
         raise CommandError("Reviewed plan fingerprint is invalid.")
     if reviewed != current:
         different = sorted(key for key in set(reviewed) | set(current) if reviewed.get(key) != current.get(key))

@@ -92,8 +92,8 @@ export function ProfileOverview({ user, publicView }: ProfileProps) {
   return (
     <main className="max-w-6xl mx-auto px-4 py-8">
       <header className="flex flex-wrap items-start justify-between gap-4 mb-8">
-        <div>
-          <h1 className="text-4xl font-bold mb-2 break-words">{publicView ? user.nickname : t('profile.title')}</h1>
+        <div className="min-w-0">
+          <h1 className="text-3xl sm:text-4xl font-bold mb-2 wrap-anywhere">{publicView ? user.nickname : t('profile.title')}</h1>
           {!publicView && <p className="text-lg text-muted-foreground">{t('profile.subtitle')}</p>}
         </div>
         {publicView && viewer?.id === id && (
@@ -119,12 +119,12 @@ export function ProfileOverview({ user, publicView }: ProfileProps) {
           </Card>
           <Card>
             <CardHeader><CardTitle className="text-lg">{t('profile.stats.title')}</CardTitle></CardHeader>
-            <CardContent className="grid grid-cols-2 gap-4">
+            <CardContent className="grid grid-cols-2 gap-2 sm:gap-4">
               {Object.entries({
                 posts: stats.forumPostsCount, comments: stats.forumPostCommentsCount,
                 reviews: stats.courseReviewsCount, days: stats.joinedDays,
               }).map(([label, count]) => (
-                <div key={label} className="text-center p-3 bg-muted rounded-lg">
+                <div key={label} className="text-center py-3 px-1.5 bg-muted rounded-lg wrap-anywhere">
                   <div className="text-2xl font-bold">{count}</div>
                   <div className="text-sm text-muted-foreground">{t('profile.stats.' + label)}</div>
                 </div>

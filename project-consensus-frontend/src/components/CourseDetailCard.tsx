@@ -133,9 +133,9 @@ export interface CourseDetailCardProps {
  */
 function MetaRow({ label, value }: { label: string; value?: React.ReactNode }) {
   return (
-    <div className="flex items-center justify-between text-sm py-2">
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm py-2">
       <span className="text-muted-foreground font-medium whitespace-nowrap">{label}:</span>
-      <span className="text-right font-medium">{value ?? "—"}</span>
+      <span className="text-right font-medium wrap-anywhere">{value ?? "—"}</span>
     </div>
   );
 }
@@ -304,7 +304,7 @@ function TermsDropdown({
           {selectedKey ? format({ year: Number(selectedKey.split('-')[0]), semester: selectedKey.split('-')[1] as SemesterKey }) : t("courses.detail.reviews.term.select")}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent className="max-h-64 overflow-auto">
+      <DropdownMenuContent>
         <DropdownMenuRadioGroup
           value={selectedKey ?? ""}
           onValueChange={(value) => {
@@ -394,7 +394,7 @@ function VoteButtons({ courseId, userVote, rating }: Pick<CourseDetailCardProps,
         const label = t(`courses.detail.${type}`);
         return (
           <Button
-            key={type} size="sm" className="gap-1.5" disabled={saving}
+            key={type} size="sm" className="min-h-10 sm:min-h-8 gap-1.5" disabled={saving}
             aria-label={label} aria-pressed={selected} onClick={() => cast(type)}
             variant={selected ? (type === "recommend" ? "default" : "destructive") : "outline"}
           >
@@ -454,7 +454,7 @@ export function CourseDetailCard({
       <CardHeader className="pb-1 bg-gradient-to-r from-background/80 to-muted/10">
         <div className="flex flex-col gap-3">
           {/* Title Row */}
-          <div className="flex items-start justify-between gap-3">
+          <div className="flex flex-col items-start gap-3 sm:flex-row sm:justify-between">
             <div className="min-w-0 flex-1">
               {/* Course Code and Terms */}
               <div className="flex items-center gap-3 mb-2 flex-wrap">
@@ -473,21 +473,19 @@ export function CourseDetailCard({
                 </div>
               </div>
               {/* Course Title */}
-              <CardTitle className="text-2xl font-bold">
+              <CardTitle className="text-xl sm:text-2xl leading-tight font-bold wrap-anywhere">
                 {title}
               </CardTitle>
             </div>
-            <div className="flex gap-2">
-              {curriculum?.length ? <CurriculumPlanButton curriculum={curriculum} /> : null}
-            </div>
+            {curriculum?.length ? <CurriculumPlanButton curriculum={curriculum} /> : null}
           </div>
 
           {/* Rating and Voting Section */}
           {reviewable ? (
-            <div className="flex items-center justify-between border-t pt-3">
-              <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 {safeRating > 0 ? (
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 whitespace-nowrap">
                     <StarRating score10={rating.score} halfSteps />
                     <span className="text-2xl font-bold">{safeRating.toFixed(1)}</span>
                     <span className="text-sm text-muted-foreground">/ 10</span>
@@ -511,12 +509,12 @@ export function CourseDetailCard({
         </div>
       </CardHeader>
 
-      <CardContent className="space-y-4 px-6 pt-1 pb-5">
+      <CardContent className="space-y-4 pt-1 pb-5">
         {/* Course Attributes Grid */}
         {reviewable && (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             {(['difficulty', 'workload', 'grading', 'gain'] as const).map((attr) => (
-              <div key={attr} className="text-center p-4 rounded-lg bg-muted/50 hover:bg-muted/70 transition-colors">
+              <div key={attr} className="text-center px-2 py-3 sm:p-4 rounded-lg bg-muted/50 hover:bg-muted/70 transition-colors">
                 <div className="text-xs text-muted-foreground mb-2">
                   {t(`courses.card.attributes.${attr}`)}
                 </div>
@@ -549,15 +547,15 @@ export function CourseDetailCard({
                       prefetch={false}
                       key={teacher.id}
                       href={`/teachers/${teacher.id}`}
-                      className="flex items-start gap-4 p-4 rounded-lg border bg-background hover:bg-muted/50 transition-colors"
+                      className="flex items-start gap-3 p-3 sm:gap-4 sm:p-4 rounded-lg border bg-background hover:bg-muted/50 transition-colors"
                     >
                       <TeacherAvatar name={teacher.name} avatarUrl={teacher.avatarUrl} />
                       <div className="flex-1 min-w-0">
-                        <div className="font-medium text-base truncate">{teacher.name}</div>
+                        <div className="font-medium text-base wrap-anywhere">{teacher.name}</div>
                         {teacher.rosterOnly && (
                           <p className="text-xs text-muted-foreground">{t("teacher.rosterOnly")}</p>
                         )}
-                        <div className="text-sm text-muted-foreground truncate">{teacher.department || department || ""}</div>
+                        <div className="text-sm text-muted-foreground wrap-anywhere">{teacher.department || department || ""}</div>
                       </div>
                     </Link>
                   ))}
@@ -578,12 +576,12 @@ export function CourseDetailCard({
                         prefetch={false}
                         key={course.courseId}
                         href={`/courses/${course.courseId}`}
-                        className="flex items-center gap-3 p-3 rounded-lg border bg-background hover:bg-muted/50 transition-colors group"
+                        className="grid grid-cols-[auto_minmax(0,1fr)] sm:flex items-center gap-3 p-3 rounded-lg border bg-background hover:bg-muted/50 transition-colors group wrap-anywhere"
                       >
                         <TeacherAvatar name={course.teacherName} avatarUrl={course.teacherAvatarUrl} />
                         <div className="flex-1 min-w-0">
                           <div className="text-sm font-medium">{course.teacherName || t("teacher.unlisted")}</div>
-                          <div className="flex items-center gap-2 text-xs text-muted-foreground mt-1">
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground mt-1">
                             {course.rating.score > 0 ? (
                               <span className="flex items-center gap-1">
                                 <Star className="w-3 h-3 fill-yellow-500 text-yellow-500" />
@@ -603,7 +601,7 @@ export function CourseDetailCard({
                             </div>
                           )}
                         </div>
-                        <div className="flex flex-col items-end gap-1 text-xs text-muted-foreground">
+                        <div className="col-span-2 flex flex-wrap gap-x-3 gap-y-1 sm:flex-col sm:items-end text-xs text-muted-foreground">
                           <div className="flex items-center gap-1.5">
                             <span className="text-muted-foreground/80">{t("courses.detail.otherTeachers.gain")}:</span>
                             <span className="px-2 py-1 rounded bg-muted/50 font-medium">
@@ -676,7 +674,7 @@ export function CourseDetailCard({
         {reviewable && (
           <div className="border-t pt-4 space-y-3">
             {/* Header Row */}
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-base font-semibold">{t("courses.detail.reviews.title")}</h3>
               <Button size="sm" asChild>
                 <Link
@@ -699,7 +697,7 @@ export function CourseDetailCard({
 
             {/* Filters Row */}
             <div className="rounded-lg border bg-background/60 px-3 py-3">
-              <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between md:gap-6">
+              <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between lg:gap-6">
                 {/* Left cluster: Sort + Term */}
                 <div className="flex items-center gap-4 flex-wrap">
                   <div className="flex items-center gap-2 min-w-0">
@@ -722,9 +720,9 @@ export function CourseDetailCard({
                 {/* Right cluster: Rating + Total + Apply */}
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3 flex-1 md:justify-end">
                   <div className="flex items-center gap-2 sm:gap-3 flex-wrap flex-1">
-                    <div className="flex items-center gap-2 flex-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-1 basis-52 min-w-0">
                       <Label className="text-xs w-10 sm:w-12 shrink-0 text-muted-foreground">{t("courses.detail.reviews.rating.label")}</Label>
-                      <div className="flex-1 min-w-[140px] sm:min-w-[240px] max-w-[360px]">
+                      <div className="flex-1 min-w-0 max-w-[360px]">
                         <RatingSlider
                           minVal={filterState.ratingMin}
                           maxVal={filterState.ratingMax}

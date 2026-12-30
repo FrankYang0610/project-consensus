@@ -55,6 +55,7 @@ function HomePageContent() {
   const latest = useResource("latest-reviews", init =>
     fetchCourseReviews({ page: 1, pageSize: 10, ordering: "-updated_at" }, init));
   const latestReviews = latest.data?.results ?? [];
+  const showReviews = latestReviews.length > 0 || latest.loading;
 
   const mapOrderingToSort = (ordering?: string): string => {
     switch (ordering) {
@@ -78,19 +79,18 @@ function HomePageContent() {
       <div className="w-full px-4 sm:px-6 lg:px-8 pt-0 pb-6">
         <div className="max-w-7xl mx-auto mb-4 space-y-4">
           {latest.error && <Button variant="outline" onClick={latest.retry}>{t('common.loadFailedRetry')}</Button>}
-          {(latestReviews.length > 0 || latest.loading) && (
-            <section aria-label={t("courses.latestReviews.title")}>
-              <div className="flex items-center justify-between mb-2">
-                <h2 className="text-base font-semibold">
-                  {t("courses.latestReviews.title")}
-                </h2>
-              </div>
-              <div className="grid grid-flow-col auto-cols-[minmax(320px,380px)] sm:auto-cols-[minmax(360px,420px)] lg:auto-cols-[minmax(380px,460px)] gap-4 overflow-x-auto pb-2 pl-2 sm:pl-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {showReviews && <h2 id="latest-reviews" className="text-base font-semibold">{t("courses.latestReviews.title")}</h2>}
+            <CreateForumPostButton />
+          </div>
+          {showReviews && (
+            <section aria-labelledby="latest-reviews">
+              <div className="grid grid-flow-col snap-x snap-proximity auto-cols-[min(96%,380px)] sm:auto-cols-[minmax(360px,420px)] lg:auto-cols-[minmax(380px,460px)] gap-3 sm:gap-4 overflow-x-auto pb-2 sm:pl-3 sm:scroll-px-3">
                 {latest.loading ? (
                   Array.from({ length: 3 }).map((_, index) => (
                     <div
                       key={index}
-                      className="h-[220px] w-full min-w-[320px] sm:min-w-[360px] lg:min-w-[380px] rounded-lg bg-muted animate-pulse"
+                      className="h-[220px] w-full rounded-lg bg-muted animate-pulse"
                     />
                   ))
                 ) : (
@@ -99,13 +99,13 @@ function HomePageContent() {
                       <CourseReviewPreviewCard
                         key={review.id}
                         review={review}
-                        className="h-full"
+                        className="h-full snap-start"
                         compactMeta
                       />
                     ))}
                     {/* "View more" card at the end of the scroller */}
                     <Link href="/courses/latest-reviews"
-                      className="flex h-full min-h-[220px] cursor-pointer items-center justify-center rounded-xl border border-dashed border-muted-foreground/40 bg-background/80 hover:border-primary/60 hover:bg-primary/5 transition-colors"
+                      className="flex h-full snap-start min-h-[220px] cursor-pointer items-center justify-center rounded-xl border border-dashed border-muted-foreground/40 bg-background/80 hover:border-primary/60 hover:bg-primary/5 transition-colors"
                     >
                       <div className="flex h-full w-full flex-col items-center justify-center py-5">
                         <p className="text-sm font-semibold text-foreground text-center">
@@ -182,14 +182,13 @@ export default function HomePage() {
     <>
       <SiteNavigation />
       <div className="min-h-screen bg-background">
-        <main className="w-full py-8">
+        <main className="w-full py-4 sm:py-8">
           {/* Wrap the component using `useSearchParams` with `Suspense` */}
           <Suspense fallback={<HomePageLoading />}>
             <HomePageContent />
           </Suspense>
         </main>
       </div>
-      <CreateForumPostButton />
     </>
   );
 }

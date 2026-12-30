@@ -19,8 +19,8 @@ export default async function WikiDetailPage({ params, searchParams }: WikiRoute
 
   return (
     <WikiFrame language={page.language}>
-      <div className="grid grid-cols-12 gap-6">
-        <div className="col-span-12 lg:col-span-9">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="min-w-0 lg:col-span-9">
           <div className="flex items-center mb-2">
             <WikiLanguageSwitcher currentLanguage={page.language} translations={page.translations} />
           </div>
@@ -30,7 +30,7 @@ export default async function WikiDetailPage({ params, searchParams }: WikiRoute
             className="prose dark:prose-invert max-w-none prose-base sm:prose-lg md:prose-xl lg:prose-2xl"
           />
         </div>
-        <aside className="col-span-12 lg:col-span-3">
+        <aside className="lg:col-span-3">
           <div className="sticky top-20">
             <WikiToc headings={headings} />
           </div>

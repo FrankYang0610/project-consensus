@@ -188,14 +188,14 @@ export function ForumPostDetailCard({
     <Card className={cn("w-full !gap-4 pb-5", className)}>
       <CardHeader className="pb-0">
         <div className="flex items-start justify-between">
-          <div className="flex items-center space-x-2 group">
+          <div className="flex min-w-0 items-center space-x-2 group">
             <div className="relative">
                 <UserAvatar
                   name={post.author.name} avatarUrl={post.author.avatar}
                   userId={post.author.id} isAnonymous={post.isAnonymous} size={28} className="size-7 text-xs"
                 />
             </div>
-            <div className="flex flex-col">
+            <div className="flex min-w-0 flex-col wrap-anywhere">
               <ForumAuthor item={post} currentUserId={user?.id} />
               <div className="flex items-center gap-2 text-xs text-muted-foreground flex-wrap">
                 <span>{t("post.createdAt", { date: formatRelativeTime(post.createdAt, t, language) })}</span>
@@ -214,7 +214,7 @@ export function ForumPostDetailCard({
       <CardContent className="pt-0 pb-0 -mt-1">
         {!isEditing ? (
           <div className="flex items-center justify-between mb-4">
-            <h1 className="text-xl font-bold line-clamp-2 flex-1">
+            <h1 className="text-xl font-bold wrap-anywhere min-w-0 flex-1">
               {isTranslated && !translateError && translatedPost?.title ? translatedPost.title : post.title}
             </h1>
           </div>
@@ -238,7 +238,7 @@ export function ForumPostDetailCard({
             <p className="text-red-500 text-sm mb-2">{t(translateError)}</p>
           ) : (
             <RichText
-              className="prose prose-zinc dark:prose-invert max-w-none mb-2 text-[0.9rem] leading-5 break-words overflow-wrap-anywhere"
+              className="prose prose-zinc dark:prose-invert max-w-none mb-2 text-[0.9rem] leading-5"
               content={isTranslated && translatedPost?.content ? translatedPost.content : post.content}
             />
           )
@@ -272,7 +272,7 @@ export function ForumPostDetailCard({
                     params.append('tags', tag);
                     router.push(`/?${params.toString()}`);
                   }}
-                  className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-secondary text-secondary-foreground hover:bg-secondary/80 transition-transform duration-150 hover:scale-[1.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 cursor-pointer"
+                  className="inline-flex items-center wrap-anywhere px-2 py-0.5 rounded-full text-xs font-medium bg-secondary text-secondary-foreground hover:bg-secondary/80 transition-transform duration-150 hover:scale-[1.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 cursor-pointer"
                   title={`#${tag}`}
                   aria-label={`Filter by tag ${tag}`}
                 >

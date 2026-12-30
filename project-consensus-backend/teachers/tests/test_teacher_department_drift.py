@@ -14,7 +14,7 @@ from django.test import TestCase, TransactionTestCase
 
 from core.models import CatalogDatabaseIdentity, CatalogSyncChange, CatalogSyncRun
 from teachers.models import Teacher, TeacherAppointmentEvidence, TeacherSourceBinding
-from teachers.services import teacher_departments
+from teachers.services import teacher_sync
 from teachers.services.teacher_department_review import prepare_reviewed_teacher_departments
 from teachers.services.teacher_departments import DepartmentSyncError, build_department_plan, load_department_source, synchronize_departments
 from teachers.services.teacher_source import digest
@@ -207,7 +207,7 @@ class CompiledDepartmentConcurrencyTests(CompiledDepartmentFixture, TransactionT
             finally:
                 close_old_connections()
 
-        original = teacher_departments.record_change
+        original = teacher_sync.record_change
         future = None
         with ThreadPoolExecutor(max_workers=1) as pool:
             def inspect_lock(*args, **kwargs):
@@ -230,7 +230,7 @@ class CompiledDepartmentConcurrencyTests(CompiledDepartmentFixture, TransactionT
                 self.assertTrue(blocked, "Evidence writer did not wait on the approved transaction")
                 self.assertFalse(completed.is_set(), "New evidence committed inside the reviewed transaction")
                 return original(*args, **kwargs)
-            with mock.patch("teachers.services.teacher_departments.record_change", side_effect=inspect_lock):
+            with mock.patch("teachers.services.teacher_sync.record_change", side_effect=inspect_lock):
                 synchronize_departments(compiled, reviewed_plan=plan)
             future.result(timeout=5)
         self.assertTrue(completed.is_set())

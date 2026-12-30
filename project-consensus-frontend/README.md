@@ -34,8 +34,13 @@ npm run typecheck
 npm run lint
 npm test
 npm run build
+npm run test:routes
 npm run start
 ```
+
+`test:routes` starts the production build on a temporary loopback port. It checks
+the first HTML response for course and forum pages with Node's synchronous
+ES module loading through `require()` disabled. No backend or test account is needed.
 
 ## Code map
 

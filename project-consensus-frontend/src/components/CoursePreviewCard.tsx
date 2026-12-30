@@ -57,8 +57,8 @@ export interface CoursePreviewCardProps {
  */
 function AttributeItem({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-center gap-2 text-sm">
-      <span className="text-muted-foreground whitespace-nowrap truncate">{label}</span>
+    <div className="flex flex-col @min-[23rem]/course:flex-row items-center gap-1 text-sm">
+      <span className="text-muted-foreground text-xs @min-[23rem]/course:text-sm">{label}</span>
       <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-secondary text-secondary-foreground whitespace-nowrap shrink-0">
         {value}
       </span>
@@ -67,7 +67,7 @@ function AttributeItem({ label, value }: { label: string; value: string }) {
 }
 
 /**
- * Meta row for teacher/department with fixed icon, non-truncating label, truncating value
+ * Meta row for teacher/department with fixed icon, non-truncating label and two-line value
  */
 function MetaItem({ label, value, icon }: { label: string; value: string; icon?: ReactNode }) {
   return (
@@ -76,7 +76,7 @@ function MetaItem({ label, value, icon }: { label: string; value: string; icon?:
         <span className="shrink-0 text-muted-foreground inline-flex items-center">{icon}</span>
       )}
       <span className="text-muted-foreground whitespace-nowrap shrink-0">{label}</span>
-      <span className="truncate">{value}</span>
+      <span className="min-w-0 wrap-anywhere line-clamp-2">{value}</span>
     </div>
   );
 }
@@ -111,7 +111,7 @@ export function CoursePreviewCard({
               <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-secondary text-secondary-foreground text-xs font-medium shrink-0">
                 {subjectCode}
               </span>
-              <span className="break-words">{title}</span>
+              <span className="wrap-anywhere leading-snug">{title}</span>
               <span className="text-muted-foreground text-sm shrink-0">({termText})</span>
             </span>
           </CardTitle>
@@ -126,12 +126,12 @@ export function CoursePreviewCard({
     <CardContent className="pt-0">
       <div className="flex flex-col gap-3">
         {/* Rating Row */}
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           {safeRating > 0 ? (
             <div className="flex items-center gap-2">
               <StarRating score10={rating.score} />
               <span className="text-sm font-medium">{safeRating.toFixed(1)}</span>
-              <span className="text-xs text-muted-foreground">/ 10</span>
+              <span className="text-xs text-muted-foreground whitespace-nowrap">/ 10</span>
             </div>
           ) : (
             <div className="flex items-center gap-2">
@@ -145,7 +145,7 @@ export function CoursePreviewCard({
         </div>
 
         {/* Attributes + Meta Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+        <div className="grid grid-cols-2 @min-[36rem]/course:grid-cols-[1fr_1fr_1.4fr] gap-3">
           <div className="space-y-3">
             <AttributeItem
               label={t("courses.card.attributes.difficulty")}
@@ -166,7 +166,7 @@ export function CoursePreviewCard({
               value={t(`courses.card.adjectives.${attributes.gain || 'unknown'}`)}
             />
           </div>
-          <div className="space-y-3">
+          <div className="col-span-2 space-y-3 @min-[36rem]/course:col-span-1">
             {teachers && teachers.length > 0 && (
               <MetaItem
                 label={t("courses.card.labels.teachers")}
@@ -199,7 +199,7 @@ export function CoursePreviewCard({
   const computedHref = href ?? (courseId ? `/courses/${courseId}` : undefined);
 
   const CardInner = (
-    <Card className={cn("hover:shadow-md transition-shadow duration-200 gap-1 py-4", computedHref && "cursor-pointer", className)}>
+    <Card className={cn("@container/course hover:shadow-md transition-shadow duration-200 gap-1 py-4", computedHref && "cursor-pointer", className)}>
       {TitleBlock}
       {ContentBlock}
       {FooterBlock}

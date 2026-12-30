@@ -296,15 +296,14 @@ Never run imports at build time, worker startup or as a migration.
   During term sync, existing courses keep their UUID, original scalar term and teacher links. Append
   each new term once. Older terms and empty catalog fields cannot replace newer
   details. Reviews, ratings, curriculum and historical courses remain intact.
-- The original raw-list reader remains available for comparison. Its fuzzy or
-  ambiguous staff matches block application. Use the reviewed release for this batch.
-  A comma can join a surname and given name or separate two complete names.
-  Check the split against the original cells and the directory before assigning IDs.
-  Within a timetable group, each LEC, SEM or LTL lead set gets that group's
-  assistants. Use the group's listed staff when it has no lead. Group numbers
-  guide this step only. They never enter course identity. If no class carries
-  a group number, the legacy single-pool rule applies. Resolve mixed or
-  unassigned staff before approving a release.
+- Pass a reviewed object under `database/releases/` explicitly with `--source`.
+  Raw and merged arrays are rejected even in preview. The crawler projects
+  merged classes into term-specific rosters. The private data repository
+  resolves labels and roles, defers uncertain groups and publishes a reviewed
+  release. The backend never guesses a teacher from a name. The two historical
+  seed migrations retain their original input formats.
+- Generate a fresh dry-run after any catalog code change. Existing applied
+  receipts are verified against their original plans.
 
 ### Upgrade the application
 
@@ -514,6 +513,26 @@ previewing the next term. Each term commits separately under PostgreSQL locks.
 A stale plan requires another review. If cache invalidation fails after commit,
 check the ledger and retry postprocessing before continuing. Never drop a teacher
 or reset the whole database to undo a catalog change.
+
+### Verify a completed term after a later release
+
+Repeat the same `sync_courses --dry-run --json` command with the original file,
+SHA-256, portal term and raw count. A successful recheck returns the original
+run UUID in `verified_run`, a null `run_id` and zero creates and updates. Check
+`course_unchanged` against the approved offering count. A preview is sufficient.
+For an automated retry, generate a fresh target plan and pass all three expected
+write counts as zero. This creates no new run.
+
+The check requires one completed run for this catalog, file and term. It verifies
+the sealed plan, creation records, course UUIDs, complete instructor sets and
+term tags for that term. Later terms may append tags and update course details.
+A later namesake in another department needs a completed creation record that
+explicitly accounted for the earlier namesakes. A changed roster, conflicting
+identifier or incomplete record stops verification. Investigate the discrepancy
+and use a newly reviewed release for any correction.
+
+New files and unprocessed terms still check every teacher in the release before
+import. Raw files and previews without a committed run have no `verified_run`.
 
 ### Check the local rehearsal against the saved baseline
 

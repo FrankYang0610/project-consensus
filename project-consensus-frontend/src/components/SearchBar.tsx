@@ -27,7 +27,7 @@ interface SearchBarProps {
   placeholder?: string;
   className?: string;
   onSubmit?: (query: string) => void;
-  showMobileVersion?: boolean;
+  onNavigate?: () => void;
   enableLiveSearch?: boolean; // Enable automatic search as user types
   liveSearchDelay?: number; // Delay for live search (default: 500ms)
   showSuggestions?: boolean; // Show dropdown suggestions (default: true)
@@ -37,7 +37,7 @@ export function SearchBar({
   placeholder = "search.placeholder",
   className = "",
   onSubmit,
-  showMobileVersion = false,
+  onNavigate,
   enableLiveSearch = false,
   liveSearchDelay = 500,
   showSuggestions = true,
@@ -75,6 +75,11 @@ export function SearchBar({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  const handleNavigate = () => {
+    setShowDropdown(false);
+    onNavigate?.();
+  };
+
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (searchQuery.trim()) {
@@ -86,11 +91,11 @@ export function SearchBar({
         return;
       }
 
-      setShowDropdown(false);
       if (onSubmit) {
+        setShowDropdown(false);
         onSubmit(validation.sanitizedValue);
       } else {
-        // Default behavior - navigate to search page
+        handleNavigate();
         router.push(`/search?q=${encodeURIComponent(validation.sanitizedValue)}`);
       }
     }
@@ -118,8 +123,8 @@ export function SearchBar({
     } else if (e.key === 'Enter' && suggestions[selectedIndex]) {
       e.preventDefault();
       const selected = suggestions[selectedIndex];
+      handleNavigate();
       router.push(selected.url);
-      setShowDropdown(false);
     } else if (e.key === 'Escape') {
       setShowDropdown(false);
     }
@@ -134,6 +139,8 @@ export function SearchBar({
           <Input
             ref={inputRef}
             type="text"
+            enterKeyHint="search"
+            aria-label={t('search.placeholder')}
             value={searchQuery}
             onChange={e => {
               setSearchQuery(e.target.value);
@@ -142,10 +149,7 @@ export function SearchBar({
             }}
             onKeyDown={handleKeyDown}
             placeholder={typeof placeholder === 'string' && placeholder.startsWith('search.') ? t(placeholder) : placeholder}
-            className={cn(
-              "pl-10 pr-10",
-              showMobileVersion ? "w-full h-9" : "w-64 h-9"
-            )}
+            className="h-10 pl-10 pr-10 md:h-9"
           />
           {isLoading ? (
             <Loader2 className="absolute right-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-muted-foreground animate-spin" />
@@ -153,7 +157,8 @@ export function SearchBar({
             <button
               type="button"
               onClick={clearSearch}
-              className="absolute right-3 top-1/2 transform -translate-y-1/2"
+              aria-label={t("courses.topbar.actions.clear")}
+              className="absolute right-0 top-1/2 -translate-y-1/2 grid size-10 place-items-center md:size-9"
             >
               <X className="w-4 h-4 text-muted-foreground hover:text-foreground" />
             </button>
@@ -164,13 +169,13 @@ export function SearchBar({
       {/* Suggestions Dropdown */}
       {showSuggestions && showDropdown && suggestions.length > 0 && (
         <div className="absolute top-full left-0 right-0 mt-2 bg-background border rounded-lg shadow-lg z-50 overflow-hidden">
-          <div className="max-h-[400px] overflow-y-auto">
+          <div className="max-h-[min(25rem,50dvh)] overflow-y-auto overscroll-contain">
             {suggestions.map((suggestion, index) => (
               <Link
                 prefetch={false}
                 key={`${suggestion.type}-${suggestion.id}`}
                 href={suggestion.url}
-                onClick={() => setShowDropdown(false)}
+                onNavigate={handleNavigate}
                 className={cn(
                   "block px-4 py-3 border-b last:border-b-0 transition-colors",
                   "hover:bg-accent",
@@ -196,7 +201,7 @@ export function SearchBar({
           <Link
             prefetch={false}
             href={`/search?q=${encodeURIComponent(searchQuery)}`}
-            onClick={() => setShowDropdown(false)}
+            onNavigate={handleNavigate}
             className="block px-4 py-2 text-sm text-center text-primary hover:bg-accent border-t font-medium"
           >
             {t('search.seeAllResults')}

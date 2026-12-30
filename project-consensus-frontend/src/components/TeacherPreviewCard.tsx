@@ -17,7 +17,7 @@ export function TeacherPreviewCard({ teacher }: TeacherPreviewCardProps) {
       prefetch={false}
       href={`/teachers/${teacher.id}`}
     >
-      <Card className="h-full transition-all hover:shadow-md hover:border-primary/50 cursor-pointer">
+      <Card className="h-full py-0 transition-all hover:shadow-md hover:border-primary/50 cursor-pointer">
         <CardContent className="p-4 sm:p-5">
           <div className="flex items-start gap-4">
             {/* Avatar */}
@@ -30,26 +30,26 @@ export function TeacherPreviewCard({ teacher }: TeacherPreviewCardProps) {
             <div className="flex-1 min-w-0">
               {/* Name and Title */}
               <div className="mb-2">
-                <h3 className="text-base sm:text-lg font-semibold truncate">
+                <h3 className="text-base sm:text-lg font-semibold wrap-anywhere">
                   {teacher.name}
                 </h3>
                 {teacher.rosterOnly && (
                   <p className="text-xs text-muted-foreground">{t("teacher.rosterOnly")}</p>
                 )}
                 {teacher.title && (
-                  <p className="text-xs sm:text-sm text-muted-foreground truncate">
+                  <p className="text-xs sm:text-sm text-muted-foreground line-clamp-2 wrap-anywhere">
                     {teacher.title}
                   </p>
                 )}
                 {teacher.department && (
-                  <p className="text-xs sm:text-sm text-muted-foreground truncate">
+                  <p className="text-xs sm:text-sm text-muted-foreground line-clamp-2 wrap-anywhere">
                     {teacher.department}
                   </p>
                 )}
               </div>
 
               {/* Rating and Stats */}
-              <div className="flex items-center gap-3 sm:gap-4 mb-3">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 sm:gap-x-4">
                 {teacher.rating && teacher.rating.overall !== null && teacher.rating.overall !== undefined && (
                   <>
                     <div className="flex items-center gap-1">
@@ -74,7 +74,7 @@ export function TeacherPreviewCard({ teacher }: TeacherPreviewCardProps) {
                     <Badge
                       key={`${teacher.id}-tag-${index}`}
                       variant="secondary"
-                      className="text-xs px-2 py-0.5"
+                      className="text-xs px-2 py-0.5 wrap-anywhere"
                     >
                       {tag}
                     </Badge>
@@ -82,7 +82,7 @@ export function TeacherPreviewCard({ teacher }: TeacherPreviewCardProps) {
                   {teacher.tags.length > 3 && (
                     <Badge
                       variant="outline"
-                      className="text-xs px-2 py-0.5"
+                      className="text-xs px-2 py-0.5 wrap-anywhere"
                     >
                       +{teacher.tags.length - 3}
                     </Badge>

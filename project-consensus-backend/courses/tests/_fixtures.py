@@ -3,62 +3,44 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import Any, Iterable
+from core.catalog_sync import content_hash
 
 
 def make_course_record(
-    *,
-    term: str = "20253",
-    subject_code: str = "ZZSYNC9001",
-    title: str = "Synthetic Course Synchronization Fixture",
-    department: str = "SYNTHETIC TEST DEPARTMENT",
-    level: str = "1",
-    credits: str = "3.0",
-    staff: Iterable[str] = ("Sync Fixture Instructor",),
-    teacher_sets: Iterable[Iterable[str]] | None = None,
-    co_offering_department: str = "",
-) -> dict[str, Any]:
-    staff_names = list(staff)
-    details: dict[str, Any] = {
-        "subject_code": subject_code,
-        "subject_title": title,
-        "offering_department": department,
-        "co_offering_department": co_offering_department,
-        "category": "",
-        "credits": credits,
-        "level": level,
-        "subject_groups": [{"group_type": "Elective"}],
-        "component_codes": ["LEC", "LAB"],
-        "teaching_staff": " + ".join(staff_names),
-        "teaching_staff_all": staff_names,
-    }
-    if teacher_sets is not None:
-        normalized_sets = [list(names) for names in teacher_sets]
-        details["teaching_staff_classes"] = [
-            {
-                "main_type": "LEC",
-                "main_staff": names,
-                "staff": names,
-            }
-            for names in normalized_sets
-        ]
-        details["teaching_staff_all"] = [
-            name for names in normalized_sets for name in names
-        ]
+    *, subject_code="ZZSYNC9001", title="Synthetic Course",
+    department="SYNTHETIC TEST DEPARTMENT", level="1", credits="3.0",
+    staff=(), teacher_sets=None, existing=False,
+):
+    metadata = dict(
+        subject_code=subject_code, title=title, department=department,
+        offering_department=department, level=level, credits=credits,
+        selection_category="Elective", teaching_type="LEC+LAB", course_category="CAR-A",
+    )
+    teachers, groups = {}, []
+    for names in teacher_sets or [staff]:
+        keys = []
+        for name in names:
+            key = content_hash([name, "", department])[:16]
+            teachers[key] = dict(name=name, department=department, email="", labels=[name],
+                                 kind="existing" if existing else "roster")
+            keys.append(key)
+        groups.append(keys)
+    return dict(metadata=metadata, variants=1, teacher_sets=groups), teachers
 
-    return {
-        "yearsem_value": term,
-        "yearsem_text": (
-            f"{term[:4]}/{(int(term[:4]) + 1) % 100:02d} Semester {term[-1]}"
-        ),
-        "subject_code": subject_code,
-        "subject_title": title,
-        "subject_offering_department": department,
-        "categories": ["Ug-CAR-A"],
-        "subject_level": level,
-        "credits": credits,
-        "details": details,
+
+def make_release(records, term="20253"):
+    count = len(records)
+    document = {
+        "schema": "course-update-v1",
+        "source": dict(archive_sha256="1" * 64, raw_sha256="2" * 64, merged_sha256="3" * 64,
+                       seed_sha256="4" * 64, reference_raw_sha256="5" * 64,
+                       raw_records=count, merged_records=count),
+        "teachers": {key: teacher for _, rows in records for key, teacher in rows.items()},
+        "terms": {term: dict(raw_records=count, unchanged_records=0, deferred=[],
+                             subjects=[item for item, _ in records])},
     }
+    document["content_sha256"] = content_hash(document)
+    return document
 
 
 def write_json_source(path: Path, payload: object) -> tuple[Path, str]:

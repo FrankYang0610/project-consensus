@@ -80,14 +80,14 @@ export default function TeacherDetailPage() {
       <SiteNavigation />
       <div className="min-h-screen bg-background">
         <main className="w-full py-6 sm:py-8">
-          <div className="container mx-auto px-4 max-w-5xl grid gap-6">
+          <div className="container mx-auto px-4 max-w-5xl grid grid-cols-1 gap-6 wrap-anywhere">
             {/* Header card */}
             <Card>
-              <CardContent className="pt-6">
+              <CardContent className="sm:pt-6">
                 <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 sm:gap-6">
                   <Avatar name={teacher.name} src={teacher.avatarUrl} size={80} initialsLength={2} className="size-20 border text-2xl" />
                   <div className="min-w-0">
-                    <h1 className="text-2xl font-semibold leading-tight truncate">{teacher.name}</h1>
+                    <h1 className="text-xl sm:text-2xl font-semibold leading-tight">{teacher.name}</h1>
                     <div className="text-sm text-muted-foreground mt-1">
                       {[teacher.title, teacher.department].filter(Boolean).join(' · ')}
                     </div>
@@ -95,7 +95,7 @@ export default function TeacherDetailPage() {
                       <p className="mt-2 max-w-prose text-sm text-muted-foreground">{t("teacher.rosterNote")}</p>
                     )}
                   </div>
-                  <div className="sm:ml-auto grid grid-cols-3 gap-4 w-full sm:w-auto">
+                  <div className="sm:ml-auto shrink-0 grid grid-cols-3 gap-2 sm:gap-4 w-full sm:w-auto">
                     <div className="text-center">
                       <div className="text-2xl font-semibold">{teacher.rating?.overall?.toFixed(1) ?? '—'}</div>
                       <div className="text-xs text-muted-foreground">{t('teacher.stats.overall')}</div>

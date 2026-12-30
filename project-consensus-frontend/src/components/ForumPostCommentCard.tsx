@@ -98,7 +98,7 @@ export function ForumPostCommentCard({
           />
         )}
         <div className="flex-1 min-w-0 overflow-hidden">
-          <div className="flex items-center gap-2 mb-1 flex-wrap">
+          <div className="flex items-center gap-2 mb-1 flex-wrap wrap-anywhere">
             <ForumAuthor item={comment} currentUserId={currentUserId} />
             <ClientOnlyTime dateString={comment.createdAt} className="text-xs text-muted-foreground" />
           </div>
@@ -108,7 +108,7 @@ export function ForumPostCommentCard({
             <button
               type="button"
               onClick={() => onJump(parentComment.id)}
-              className="mb-2 text-xs text-muted-foreground hover:text-foreground/80 cursor-pointer flex items-center gap-1 whitespace-nowrap overflow-hidden"
+              className="mb-2 max-w-full text-xs text-muted-foreground hover:text-foreground/80 cursor-pointer flex items-center gap-1 whitespace-nowrap overflow-hidden"
               title={parentComment.isDeleted ? t('comment.deleted') : stripHtmlTags(parentComment.content)}
             >
               <ForumAuthor item={parentComment} currentUserId={currentUserId} context="parent" />
@@ -126,7 +126,7 @@ export function ForumPostCommentCard({
             <p className="text-red-500 text-sm mb-2">{t(translateError)}</p>
           ) : (
             <RichText
-              className="prose prose-zinc dark:prose-invert max-w-none text-sm leading-relaxed mb-2 break-words overflow-wrap-anywhere"
+              className="prose prose-zinc dark:prose-invert max-w-none text-sm leading-relaxed mb-2"
               content={isTranslated && translatedComment?.content ? translatedComment.content : comment.content}
             />
           )}

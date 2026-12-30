@@ -16,14 +16,12 @@ import uuid
 
 from django.core.exceptions import ValidationError
 from django.db import connections
-from django.utils import timezone
 
 from core.catalog_sync import (
-    assert_reviewed_plan, begin_run, catalog_transaction, commit_cache,
-    content_hash, database_identity, ensure_catalog_ready, finalize_run, record_change, seal_plan,
+    assert_reviewed_plan, catalog_transaction, content_hash, database_identity, ensure_catalog_ready, seal_plan,
 )
 from teachers.models import Teacher, TeacherAppointmentEvidence, TeacherSourceBinding
-from teachers.services.teachers_stats import invalidate_teacher_directory
+from teachers.services.teacher_sync import lock_teachers, teacher_apply_result, write_teacher_plan
 
 
 KIND = "teacher_departments"
@@ -39,18 +37,15 @@ class DepartmentSyncError(ValueError):
     pass
 
 
-def _string(value, label, *, nonempty=False):
+def department_text(value, label, *, nonempty=False):
     if not isinstance(value, str) or (nonempty and (not value.strip() or value != value.strip())):
         raise DepartmentSyncError(f"{label} requires {'a nonempty normalized' if nonempty else 'a'} string")
     return value
 
 
-def _sha256(path):
-    digest = hashlib.sha256()
+def file_sha256(path):
     with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 @dataclass(frozen=True)
@@ -67,10 +62,10 @@ class DepartmentSource:
 
     def verify(self):
         try:
-            if _sha256(self.path) != self.manifest_sha256:
+            if file_sha256(self.path) != self.manifest_sha256:
                 raise DepartmentSyncError("Department source changed after loading")
             for authority in self.authority_files:
-                if _sha256(Path(authority["path"])) != authority["sha256"]:
+                if file_sha256(Path(authority["path"])) != authority["sha256"]:
                     raise DepartmentSyncError(f"Department authority hash differs: {authority['path']}")
         except OSError as exc:
             raise DepartmentSyncError(f"Cannot verify fixed department input ({type(exc).__name__})") from exc
@@ -100,9 +95,9 @@ def load_department_source(path) -> DepartmentSource:
         raise DepartmentSyncError("Department source contains missing or unknown fields")
     compiled_identity = None
     if raw["version"] >= 2:
-        compiled_identity = _string(raw["compiled_for_database_identity"], "compiled_for_database_identity", nonempty=True)
-    release = _string(raw["release"], "release", nonempty=True)
-    commit = _string(raw["source_commit"], "source_commit", nonempty=True)
+        compiled_identity = department_text(raw["compiled_for_database_identity"], "compiled_for_database_identity", nonempty=True)
+    release = department_text(raw["release"], "release", nonempty=True)
+    commit = department_text(raw["source_commit"], "source_commit", nonempty=True)
     authorities = raw["authority_files"]
     if not isinstance(authorities, list) or not authorities:
         raise DepartmentSyncError("Department source requires fixed authority files")
@@ -110,7 +105,7 @@ def load_department_source(path) -> DepartmentSource:
     for item in authorities:
         if not isinstance(item, dict) or set(item) != {"path", "sha256"}:
             raise DepartmentSyncError("Authority requires exact path/sha256")
-        name = _string(item["path"], "authority path", nonempty=True)
+        name = department_text(item["path"], "authority path", nonempty=True)
         if raw["version"] == 3:
             from teachers.services.teacher_department_evidence import safe_package_file, DepartmentEvidenceError
             try:
@@ -132,7 +127,7 @@ def load_department_source(path) -> DepartmentSource:
     for row in rows:
         if not isinstance(row, dict) or set(row) != DECISION_KEYS:
             raise DepartmentSyncError("Department decision contains missing or unknown fields")
-        value = _string(row["teacher_id"], "teacher_id", nonempty=True)
+        value = department_text(row["teacher_id"], "teacher_id", nonempty=True)
         try:
             parsed_id = str(uuid.UUID(value))
         except ValueError as exc:
@@ -141,11 +136,11 @@ def load_department_source(path) -> DepartmentSource:
             raise DepartmentSyncError("Teacher UUID must be canonical and unique")
         teacher_ids.add(value)
         for name in ("expected_name", "expected_email", "before_department"):
-            _string(row[name], name)
-        selected = _string(row["selected_department"], "selected_department", nonempty=True)
+            department_text(row[name], name)
+        selected = department_text(row["selected_department"], "selected_department", nonempty=True)
         if len(selected) > Teacher._meta.get_field("department").max_length:
             raise DepartmentSyncError("Selected department exceeds database field capacity")
-        _string(row["reason"], "reason", nonempty=True)
+        department_text(row["reason"], "reason", nonempty=True)
         candidates = row["candidate_departments"]
         if not isinstance(candidates, list) or not candidates or any(not isinstance(v, str) or not v.strip() or v != v.strip() for v in candidates) or len(set(candidates)) != len(candidates):
             raise DepartmentSyncError("Candidate departments require distinct nonempty strings")
@@ -162,7 +157,7 @@ def load_department_source(path) -> DepartmentSource:
             if not isinstance(ref, dict) or set(ref) != {"namespace", "relation_key", "context_digest"}:
                 raise DepartmentSyncError("Binding reference requires exact namespace/relation_key/context_digest")
             for name in ("namespace", "relation_key", "context_digest"):
-                _string(ref[name], name, nonempty=True)
+                department_text(ref[name], name, nonempty=True)
             if not SHA256.fullmatch(ref["context_digest"]):
                 raise DepartmentSyncError("Binding context digest must be SHA256")
             key = (ref["namespace"], ref["relation_key"], ref["context_digest"])
@@ -243,7 +238,7 @@ def _validate_adoption_state(state, teacher_ids):
                 if row["teacher_id"] not in teacher_ids or row["binding_kind"] != "profile" or not isinstance(row["evidence"], dict):
                     raise DepartmentSyncError("Compiled binding is outside the reviewed target scope")
                 for name in ("namespace", "relation_key", "context_digest"):
-                    _string(row[name], name, nonempty=True)
+                    department_text(row[name], name, nonempty=True)
                 if not SHA256.fullmatch(row["context_digest"]):
                     raise DepartmentSyncError("Compiled binding context digest is invalid")
                 binding_ids.add(row["id"])
@@ -307,23 +302,23 @@ def build_department_plan(source: DepartmentSource, *, database="default"):
     return seal_plan(KIND, database, source.metadata(), {"changes": changes, "identity_state": states, "adoption_state": adoption, "counts": counts})
 
 
+def lock_department_evidence(database):
+    """Include not-yet-present bindings and observations in the guard at READ COMMITTED."""
+    connection = connections[database]
+    if connection.vendor == "postgresql":
+        tables = ", ".join(connection.ops.quote_name(model._meta.db_table) for model in
+                           (TeacherSourceBinding, TeacherAppointmentEvidence))
+        with connection.cursor() as cursor:
+            cursor.execute(f"LOCK TABLE {tables} IN SHARE MODE")
+
+
 def synchronize_departments(source: DepartmentSource, *, database="default", reviewed_plan=None):
     if reviewed_plan is None:
         return {"mode": "dry-run", "plan": build_department_plan(source, database=database)}
     with catalog_transaction(database):
-        if connections[database].vendor == "postgresql":
-            # Row locks cannot guard absent/new binding or observation rows at
-            # READ COMMITTED. Keep both evidence tables stable until commit;
-            # user comments/votes and Teacher aggregate writes are not locked.
-            quote = connections[database].ops.quote_name
-            tables = ", ".join(quote(model._meta.db_table) for model in
-                               (TeacherSourceBinding, TeacherAppointmentEvidence))
-            with connections[database].cursor() as cursor:
-                cursor.execute(f"LOCK TABLE {tables} IN SHARE MODE")
+        lock_department_evidence(database)
         ids = sorted(row["teacher_id"] for row in source.decisions)
-        queryset = Teacher.objects.using(database).filter(pk__in=ids).order_by("pk")
-        queryset = queryset.select_for_update(no_key=True) if connections[database].vendor == "postgresql" else queryset.select_for_update()
-        locked_teachers = {str(teacher.pk): teacher for teacher in queryset}
+        locked_teachers = lock_teachers(database, ids, nowait=False)
         # Bindings are immutable through this entrance; lock their rows as well
         # so a concurrent administration change cannot invalidate the review.
         list(TeacherSourceBinding.objects.using(database).filter(
@@ -332,15 +327,5 @@ def synchronize_departments(source: DepartmentSource, *, database="default", rev
             binding__binding_kind="profile", binding__teacher_id__in=ids).order_by("pk").select_for_update().values_list("pk", flat=True))
         current = build_department_plan(source, database=database)
         assert_reviewed_plan(reviewed_plan, current)
-        run = begin_run(KIND, current, database)
-        for change in current["payload"]["changes"]:
-            teacher = locked_teachers[change["teacher_id"]]
-            teacher.department = change["after"]["department"]
-            teacher.updated_at = timezone.now()
-            teacher.save(using=database, update_fields=["department", "updated_at"])
-            record_change(run, "teachers.Teacher", str(teacher.pk), change["before"], change["after"], change["evidence"], database)
-        finalize_run(run, current["payload"]["counts"], database)
-        commit_cache(run, invalidate_teacher_directory, database)
-    run.refresh_from_db(using=database)
-    return {"mode": "apply", "run_id": str(run.pk), "postprocess_status": run.postprocess_status,
-            "postprocess_error": run.postprocess_error, "plan": current}
+        run = write_teacher_plan(current, locked_teachers, binding_ids={}, database=database)
+    return teacher_apply_result(run, current, database)

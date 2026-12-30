@@ -5,6 +5,7 @@ from pathlib import Path
 from django.core.management.base import BaseCommand, CommandError
 
 from core.catalog_sync import report_postprocess_failure, write_private
+from core.management.catalog_plans import add_plan_arguments, validate_plan_options
 from teachers.management.sync_plans import read_teacher_apply_plan
 from teachers.services.teacher_release import read_release
 from teachers.services.teacher_release_sync import sync_release
@@ -16,17 +17,10 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("--source", type=Path, required=True)
         parser.add_argument("--expected-sha256", required=True, help="Approved SHA-256 of the complete JSON file.")
-        parser.add_argument("--database", default="default")
-        mode = parser.add_mutually_exclusive_group(required=True)
-        mode.add_argument("--dry-run", action="store_true")
-        mode.add_argument("--apply", action="store_true")
-        parser.add_argument("--plan-out", type=Path)
-        parser.add_argument("--apply-plan", type=Path)
-        parser.add_argument("--json", action="store_true")
+        add_plan_arguments(parser, require_mode=True)
 
     def handle(self, **options):
-        if options["apply"] != bool(options["apply_plan"]) or (options["apply"] and options["plan_out"]):
-            raise CommandError("Use --dry-run [--plan-out PATH] or --apply --apply-plan PATH")
+        validate_plan_options(options)
         try:
             reviewed = read_teacher_apply_plan(options["apply_plan"])
             data, sha = read_release(options["source"], options["expected_sha256"])
