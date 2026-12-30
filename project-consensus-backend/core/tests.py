@@ -16,7 +16,7 @@ from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.recorder import MigrationRecorder
 from django.db.models import F
 from django.db.models.signals import pre_migrate
-from django.test import TestCase, TransactionTestCase, override_settings
+from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
 
 from core.catalog_sync import (
     apply_compensation, assert_reviewed_plan, begin_run, catalog_transaction,
@@ -27,6 +27,30 @@ from core.management.commands.catalog_preflight import course_statistics
 from core.models import CatalogDatabaseIdentity, CatalogSyncChange, CatalogSyncRun
 from courses.models import Course, CourseReview
 from teachers.models import Teacher
+
+
+class CatalogCommandTests(SimpleTestCase):
+    def test_invalid_plan_options_fail_before_loading_inputs_or_querying(self):
+        source = ("--source", "unused")
+        release = (*source, "--expected-sha256", "0" * 64)
+        commands = (
+            ("sync_teachers", *source),
+            ("sync_teacher_departments", *source),
+            ("sync_teacher_release", *release),
+            ("repair_course_history", *release),
+            ("sync_courses", *release, "--term", "20262", "--expected-records", "1"),
+            ("compensate_catalog", "--run", "unused"),
+        )
+        for command in commands:
+            with self.subTest(command=command[0]), self.assertRaisesRegex(CommandError, "requires --apply"):
+                call_command(*command, "--dry-run", "--apply-plan", "unused", stdout=StringIO())
+            counts = ()
+            if command[0] == "sync_courses":
+                counts = ("--expect-course-created", "0", "--expect-course-updated", "0", "--expect-teacher-created", "0")
+            with self.subTest(command=command[0]), self.assertRaisesRegex(CommandError, "requires --apply-plan"):
+                call_command(*command, "--apply", *counts, stdout=StringIO())
+            with self.subTest(command=command[0]), self.assertRaisesRegex(CommandError, "cannot write"):
+                call_command(*command, "--apply", *counts, "--apply-plan", "unused", "--plan-out", "unused", stdout=StringIO())
 
 
 class LegacyImportTests(TestCase):

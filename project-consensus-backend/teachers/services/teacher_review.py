@@ -26,12 +26,41 @@ from teachers.services.teacher_department_evidence import (
     evidence_body_reference, safe_package_file,
 )
 from teachers.services.teacher_source import PROFILE_FIELDS, TeacherSyncError, canonical_url, load_teacher_source, teacher_review_features
-from teachers.services.teacher_sync import _context_variant_members, _review_value_equal, _teacher_identifiers
+from teachers.services.teacher_identity import name_tokens, teacher_identifiers
 from teachers.services.teacher_legacy_seed import load_historical_seed_files, resolve_legacy_seed, validate_legacy_holds
 from teachers.services.teacher_legacy_course import load_historical_course_files, course_attachment_inputs, resolve_legacy_course
 
 IDENTIFIERS = frozenset({"email", "profile_url", "orcid", "scopus", "researcherid"})
 CONTEXT_FIELDS = frozenset({"name", "email", "department"})
+
+
+def _review_value_equal(actual, expected):
+    """Compare reviewed JSON values without bool/int or nested coercion."""
+    if type(actual) is not type(expected):
+        return False
+    if isinstance(actual, list):
+        return len(actual) == len(expected) and all(_review_value_equal(a, b) for a, b in zip(actual, expected, strict=True))
+    if isinstance(actual, dict):
+        return actual.keys() == expected.keys() and all(_review_value_equal(actual[key], expected[key]) for key in actual)
+    return actual == expected
+
+
+def _context_variant_members(records):
+    """Validate reviewed variants, without inferring that equal names are identities."""
+    names = {name_tokens(record.name) for record in records}
+    if len(names) != 1 or not next(iter(names), ()):
+        raise TeacherSyncError("Reviewed source context variants have different name tokens.")
+    for kind in ("email", "orcid", "scopus", "researcherid"):
+        # Invalid published mailboxes are still nonempty conflicting evidence;
+        # excluding them from automatic identifiers must not turn them into
+        # missing values that another raw occurrence can silently override.
+        values = ({record.email.casefold() for record in records if record.email}
+                  if kind == "email" else
+                  {record.identifiers.get(kind) for record in records if record.identifiers.get(kind)})
+        if len(values) > 1 or any(f"{kind}_id" in record.conflicts for record in records):
+            raise TeacherSyncError(f"Reviewed source context variants have contradicting {kind} identifiers.")
+    return sorted(({"file": record.file, "row": record.row, "raw_digest": record.raw_digest}
+                   for record in records), key=lambda value: (value["file"], value["row"], value["raw_digest"]))
 
 
 def _context(value):
@@ -210,7 +239,7 @@ def compile_teacher_review(source, review, *, database="default", historical_see
     teachers = {str(t.pk): t for t in Teacher.objects.using(database).all().order_by("id")}
     for teacher in teachers.values():
         contexts[str(teacher.pk)] = {field: getattr(teacher, field) for field in sorted(CONTEXT_FIELDS)}
-        for kind, value in _teacher_identifiers(teacher).items():
+        for kind, value in teacher_identifiers(teacher).items():
             if value:
                 owners[kind, value].add(str(teacher.pk))
     has_binding_refs = any(isinstance(decision, dict) and "target_binding_refs" in decision for decision in review["decisions"])

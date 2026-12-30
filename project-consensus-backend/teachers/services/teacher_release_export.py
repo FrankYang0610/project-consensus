@@ -2,15 +2,15 @@
 from collections import defaultdict
 from copy import deepcopy
 
-from core.catalog_sync import content_hash, database_identity, ensure_catalog_ready
+from core.catalog_sync import content_hash, database_identity, ensure_catalog_ready, plan_fingerprint
 from core.models import CatalogSyncRun
 from teachers.models import Teacher, TeacherAppointmentEvidence, TeacherSourceBinding
 from teachers.services.teacher_release import (
     CONTEXT, OWNED, SCHEMA, catalog_guard, cleared_fields, context, owner_index, owner_key,
     validate_release, verify_directory_creations,
 )
-from teachers.services.teacher_source import TeacherSyncError, name_tokens
-from teachers.services.teacher_sync import _teacher_identifiers, prior_evidence_digest
+from teachers.services.teacher_identity import teacher_identifiers, TeacherSyncError, name_tokens
+from teachers.services.teacher_matching import prior_evidence_digest
 
 
 def _verified_runs(database, run_ids):
@@ -25,7 +25,7 @@ def _verified_runs(database, run_ids):
                 or type(plan["version"]) is not int or plan["version"] != 1
                 or plan["database_identity"] != identity or plan["kind"] != run.kind
                 or (run.kind == "teachers" and "files" not in plan["source"])
-                or content_hash({k: v for k, v in plan.items() if k != "fingerprint"}) != plan["fingerprint"]):
+                or plan_fingerprint(plan) != plan["fingerprint"]):
             raise TeacherSyncError(f"Unverified rehearsal run: {run.pk}")
         expected = {c["teacher_id"]: (c["before"], c["after"]) for c in plan["payload"]["changes"]}
         changes = run.changes.using(database).filter(model_label=Teacher._meta.label_lower)
@@ -104,7 +104,7 @@ def build_release(baseline, run_ids, release, database="default"):
                 row["clears"] = clears
             if pk in origins:
                 row["catalog_guard"] = catalog_guard(initial)
-            elif not any(_teacher_identifiers(initial).values()):
+            elif not any(teacher_identifiers(initial).values()):
                 row.update(origin="course_directory", catalog_guard=catalog_guard(initial))
                 watched.add(content_hash(["name", name_tokens(initial.name)]))
             rows[pk] = row
@@ -131,7 +131,7 @@ def build_release(baseline, run_ids, release, database="default"):
                 raise TeacherSyncError(f"Rehearsal drift for {pk}.{field}")
         if pk in rows:
             for state in (original[pk], teacher):
-                watched.update(content_hash([k, v]) for k, v in _teacher_identifiers(state).items() if v)
+                watched.update(content_hash([k, v]) for k, v in teacher_identifiers(state).items() if v)
 
     data = {"schema": SCHEMA, "release": release, "namespace": namespace, "source_inventories": sorted(sources),
             "owners": owner_index(original.values(), watched),

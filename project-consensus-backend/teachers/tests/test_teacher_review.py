@@ -959,7 +959,7 @@ class StableBindingTeacherReviewTests(StableBindingReviewFixtureMixin, TestCase)
 
 class ReviewedValueTypeTests(SimpleTestCase):
     def test_review_guards_preserve_json_types_including_nested_values(self):
-        from teachers.services.teacher_sync import _review_value_equal
+        from teachers.services.teacher_review import _review_value_equal
         for value in (None, "", 0, 2, [], ["teaching"], {"values": [None, 0, "x"]}):
             with self.subTest(value=value):
                 self.assertTrue(_review_value_equal(value, deepcopy(value)))

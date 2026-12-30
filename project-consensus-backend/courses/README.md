@@ -296,15 +296,14 @@ Never run imports at build time, worker startup or as a migration.
   During term sync, existing courses keep their UUID, original scalar term and teacher links. Append
   each new term once. Older terms and empty catalog fields cannot replace newer
   details. Reviews, ratings, curriculum and historical courses remain intact.
-- The original raw-list reader remains available for comparison. Its fuzzy or
-  ambiguous staff matches block application. Use the reviewed release for this batch.
-  A comma can join a surname and given name or separate two complete names.
-  Check the split against the original cells and the directory before assigning IDs.
-  Within a timetable group, each LEC, SEM or LTL lead set gets that group's
-  assistants. Use the group's listed staff when it has no lead. Group numbers
-  guide this step only. They never enter course identity. If no class carries
-  a group number, the legacy single-pool rule applies. Resolve mixed or
-  unassigned staff before approving a release.
+- Pass a reviewed object under `database/releases/` explicitly with `--source`.
+  Raw and merged arrays are rejected even in preview. The crawler projects
+  merged classes into term-specific rosters. The private data repository
+  resolves labels and roles, defers uncertain groups and publishes a reviewed
+  release. The backend never guesses a teacher from a name. The two historical
+  seed migrations retain their original input formats.
+- Generate a fresh dry-run after any catalog code change. Existing applied
+  receipts are verified against their original plans.
 
 ### Upgrade the application
 

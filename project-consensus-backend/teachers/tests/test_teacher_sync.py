@@ -17,6 +17,7 @@ from core.models import CatalogDatabaseIdentity, CatalogSyncRun
 from courses.models import Course
 from teachers.models import Teacher, TeacherAppointmentEvidence, TeacherSourceBinding
 from teachers.services.teacher_source import TeacherSyncError, load_teacher_source, normalize_teacher
+from teachers.services.teacher_identity import teacher_identifiers
 from teachers.services.teacher_sync import build_teacher_plan, synchronize_teachers
 from teachers.services import teacher_sync
 
@@ -612,7 +613,7 @@ class TeacherSyncTests(SourceMixin, TestCase):
         from core.catalog_sync import database_identity
         for identity in identities.values():
             teacher = Teacher.objects.get(pk=identity["teacher_id"])
-            guard = {"target_identifiers": {"profile_url": teacher_sync._teacher_identifiers(teacher)["profile_url"]},
+            guard = {"target_identifiers": {"profile_url": teacher_identifiers(teacher)["profile_url"]},
                      "expected_existing_context": {field: getattr(teacher, field) for field in ("name", "email", "department")}}
             identity.update(guard)
             holds[str(teacher.pk)]["profile_url"].update(guard)

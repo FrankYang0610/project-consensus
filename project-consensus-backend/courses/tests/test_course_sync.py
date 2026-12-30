@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import copy
 import tempfile
-import uuid
 from datetime import timedelta
 from pathlib import Path
 from unittest import mock
@@ -24,6 +22,7 @@ from courses.services.course_sync import (
 )
 from courses.tests._fixtures import (
     make_course_record,
+    make_release,
     write_json_source,
     write_raw_source,
 )
@@ -40,132 +39,11 @@ class TemporarySourceMixin:
         return Path(self._source_directory.name) / name
 
     def load_records(self, records: list[dict], *, term: str = "20253"):
-        path, checksum = write_json_source(self.source_path(), records)
+        path, checksum = write_json_source(self.source_path(), make_release(records, term))
         return load_course_source(path, term, checksum, len(records))
 
 
 class CourseSourceTests(TemporarySourceMixin, SimpleTestCase):
-
-    def test_commas_separate_full_names_and_keep_surname_given_pairs(self) -> None:
-        cases = [
-            ("WONG Ada, WONG Ray", ("WONG Ada", "WONG Ray")),
-            ("Alex Li, LEE, Sam, MA, Joy, Kim Ho", ("Alex Li", "LEE Sam", "MA Joy", "Kim Ho")),
-            ("DE SILVA, Anna M, M C Lee", ("DE SILVA Anna M", "M C Lee")),
-            ("A LEE, LO, Jo, Ben Ho", ("A LEE", "LO Jo", "Ben Ho")),
-            ("Kim Man Ng, James, MA, Ann", ("Kim Man Ng James", "MA Ann")),
-            ("Amy Wu, Li, Cara, Zoey Ho", ("Amy Wu", "Li Cara", "Zoey Ho")),
-            ("TA1, CHAN, Sam", ("TA1", "CHAN Sam")),
-            ("TA1, CHAN, Siu Man, WU, Ray", ("TA1", "CHAN Siu Man", "WU Ray")),
-            ("CHAN, K, Ada Ho", ("CHAN K", "Ada Ho")),
-            ("Class cancelled, LEE, May, N/A", ("LEE May",)),
-        ]
-        for cell, expected in cases:
-            with self.subTest(cell=cell):
-                (record,) = self.load_records([make_course_record(staff=[cell])]).records
-                self.assertEqual(record.teacher_name_sets, (expected,))
-
-    def test_comma_separated_lecturers_stay_in_their_own_classes(self) -> None:
-        row = make_course_record(teacher_sets=[["Ray Ko, Eva Li"], ["TAN, May"]])
-        row["details"]["teaching_staff_all"].append("Wu Ben, LAM, Wai")
-        (record,) = self.load_records([row]).records
-        self.assertEqual(
-            record.teacher_name_sets,
-            (("Eva Li", "LAM Wai", "Ray Ko", "Wu Ben"), ("LAM Wai", "TAN May", "Wu Ben")),
-        )
-
-    def test_assistants_follow_their_group_even_for_the_same_lecturer(self) -> None:
-        row = make_course_record(teacher_sets=[["A Ko"], ["B Lee"], ["A Ko"]])
-        details = row["details"]
-        for section, code in zip(details["teaching_staff_classes"], ("1", "1", "2")):
-            section["group_code"] = code
-        details["teaching_staff_classes"][2]["staff"] = ["A Ko", "D Ho"]
-        details["teaching_staff_groups"] = [
-            {"group_code": "1", "staff": ["A Ko", "B Lee", "C Chan"]},
-            {"group_code": "2", "staff": ["A Ko", "D Ho"]},
-        ]
-        details["teaching_staff_all"].extend(["C Chan", "D Ho"])
-        (record,) = self.load_records([row]).records
-        self.assertEqual(
-            record.teacher_name_sets, (("A Ko", "C Chan"), ("B Lee", "C Chan"), ("A Ko", "D Ho"))
-        )
-
-    def test_lab_only_groups_do_not_become_one_joint_course(self) -> None:
-        row = make_course_record(teacher_sets=[["A Ko"], ["B Lee"], ["A Ko"]])
-        for index, section in enumerate(row["details"]["teaching_staff_classes"]):
-            section.update(group_code=str(index), main_type="NONE", main_staff=[])
-        (record,) = self.load_records([row]).records
-        self.assertEqual(record.teacher_name_sets, (("A Ko",), ("B Lee",)))
-
-    def test_ungrouped_summary_does_not_create_an_extra_class(self) -> None:
-        row = make_course_record(teacher_sets=[["A Ko"], ["B Lee"]])
-        details = row["details"]
-        for index, section in enumerate(details["teaching_staff_classes"]):
-            section["group_code"] = str(index)
-        details["teaching_staff_groups"] = [{"staff": ["A Ko", "B Lee"]}]
-        (record,) = self.load_records([row]).records
-        self.assertEqual(record.teacher_name_sets, (("A Ko",), ("B Lee",)))
-
-    def test_short_category_codes_match_existing_course_filters(self) -> None:
-        row = make_course_record()
-        cases = [
-            (["UG-CAR-M", "CAR-CSR", "CAR-CHI-READ", "CAR-CHI-WRITE"], "CAR-M+CR/CW+CSR"),
-            (["UG-CAR-A", "CAR-ENGL-READ", "CAR-ENGL-WRITE"], "CAR-A+ER/EW"),
-            (["UG-LCR-CHI", "UG-LCR-ENGL", "RPG-ENGL"], "Ug CLC+Ug ELC+RPG-ENGL"),
-        ]
-        for categories, expected in cases:
-            with self.subTest(categories=categories):
-                row["categories"] = categories
-                (record,) = self.load_records([row]).records
-                self.assertEqual(record.metadata.course_category, expected)
-
-    def test_unplaced_assistant_is_not_assigned_to_every_group(self) -> None:
-        row = make_course_record(teacher_sets=[["A Ko"], ["B Lee"]])
-        for index, section in enumerate(row["details"]["teaching_staff_classes"]):
-            section["group_code"] = str(index)
-        row["details"]["teaching_staff_all"].append("Extra Tutor")
-        with self.assertRaisesRegex(CourseSyncError, "specific teaching group"):
-            self.load_records([row])
-
-    def test_invalid_group_codes_cannot_change_the_roster(self) -> None:
-        row = make_course_record(teacher_sets=[["A Ko"], ["B Lee"]])
-        sections = row["details"]["teaching_staff_classes"]
-        sections[0]["group_code"] = "1"
-        for invalid in (["2"], False, {}):
-            sections[1]["group_code"] = invalid
-            with self.subTest(code=invalid), self.assertRaisesRegex(CourseSyncError, "group_code"):
-                self.load_records([row])
-
-    def test_ungrouped_class_cannot_become_a_separate_offering(self) -> None:
-        row = make_course_record(teacher_sets=[["A Ko"], ["B Lee"], ["C Ho"]])
-        sections = row["details"]["teaching_staff_classes"]
-        sections[0]["group_code"] = "1"
-        sections[1]["group_code"] = "2"
-        with self.assertRaisesRegex(CourseSyncError, "group_code"):
-            self.load_records([row])
-
-    def test_roster_placeholders_and_mixed_name_formats(self) -> None:
-        row = make_course_record(
-            teacher_sets=[["N/A, CHAN, Ben"], ["Henry HO, LEE, May"], ["Unknown"]],
-        )
-        row["details"]["teaching_staff_all"].append("N/A + Support Instructor")
-        (record,) = self.load_records([row]).records
-        self.assertEqual(
-            {frozenset(names) for names in record.teacher_name_sets},
-            {
-                frozenset(["CHAN Ben", "Support Instructor"]),
-                frozenset(["Henry HO", "LEE May", "Support Instructor"]),
-            },
-        )
-
-    def test_transfer_credit_subject_and_institutional_teaching(self) -> None:
-        row = make_course_record(level="0", staff=["Unknown", "N/A"])
-        row["details"]["component_codes"] = ["NONE"]
-        (record,) = self.load_records([row]).records
-        self.assertEqual(record.teacher_name_sets, ())
-        self.assertEqual((record.metadata.level, record.metadata.teaching_type), ("0", ""))
-        row["details"]["co_offering_department"] = "INDUSTRIAL CENTRE"
-        (record,) = self.load_records([row]).records
-        self.assertEqual(record.teacher_name_sets, (("INDUSTRIAL CENTRE",),))
 
     def test_parses_supported_academic_terms_strictly(self) -> None:
         fall = parse_academic_term("20251")
@@ -180,28 +58,11 @@ class CourseSourceTests(TemporarySourceMixin, SimpleTestCase):
                 with self.assertRaises(CourseSyncError):
                     parse_academic_term(invalid)
 
-    def test_loads_requested_term_and_removes_canonical_duplicates(self) -> None:
-        selected = make_course_record(subject_code="ZZSYNC9101")
-        duplicate_with_different_key_order = {
-            key: copy.deepcopy(selected[key]) for key in reversed(selected)
-        }
-        other_term = make_course_record(
-            term="20252",
-            subject_code="ZZSYNC9102",
-        )
-        path, checksum = write_json_source(
-            self.source_path(),
-            [selected, duplicate_with_different_key_order, other_term],
-        )
-
-        source = load_course_source(path, "20253", checksum, 2)
-
-        self.assertEqual(source.source_records, 3)
-        self.assertEqual(source.selected_records, 2)
-        self.assertEqual(source.unique_records, 1)
-        self.assertEqual(source.duplicate_records, 1)
-        self.assertEqual(source.records[0].metadata.subject_code, "ZZSYNC9101")
-        self.assertEqual(source.term.as_dict(), {"year": 2026, "semester": "summer"})
+    def test_raw_and_merged_catalogs_are_not_release_inputs(self):
+        for value in ([], [{"yearsem_value": "20253", "subject_code": "TEST"}], None):
+            with self.subTest(value=value), self.assertRaisesRegex(CourseSyncError, "reviewed course release"):
+                path, checksum = write_json_source(self.source_path(), value)
+                load_course_source(path, "20253", checksum, 1)
 
     def test_rejects_missing_lfs_and_malformed_sources(self) -> None:
         missing = self.source_path("missing.json")
@@ -225,69 +86,26 @@ class CourseSourceTests(TemporarySourceMixin, SimpleTestCase):
 
     def test_rejects_checksum_count_and_selected_record_validation_errors(self) -> None:
         valid = make_course_record(subject_code="ZZSYNC9111")
-        path, checksum = write_json_source(self.source_path(), [valid])
+        path, checksum = write_json_source(self.source_path(), make_release([valid]))
 
         with self.assertRaisesRegex(CourseSyncError, "SHA-256 mismatch"):
             load_course_source(path, "20253", "f" * 64, 1)
         with self.assertRaisesRegex(CourseSyncError, "record count mismatch"):
             load_course_source(path, "20253", checksum, 2)
 
-        invalid = make_course_record(subject_code="ZZSYNC9112")
-        invalid["subject_title"] = ""
-        invalid_path, invalid_hash = write_json_source(
-            self.source_path("invalid.json"), [invalid]
-        )
-        with self.assertRaisesRegex(CourseSyncError, "subject code and title"):
-            load_course_source(invalid_path, "20253", invalid_hash, 1)
-
-        invalid_level = make_course_record(
-            subject_code="ZZSYNC9113",
-            level="7",
-        )
-        level_path, level_hash = write_json_source(
-            self.source_path("invalid-level.json"), [invalid_level]
-        )
-        with self.assertRaisesRegex(CourseSyncError, "invalid level"):
-            load_course_source(level_path, "20253", level_hash, 1)
-
-        malformed_components = make_course_record(subject_code="ZZSYNC9114")
-        malformed_components["details"]["component_codes"] = "LEC"
-        components_path, components_hash = write_json_source(
-            self.source_path("invalid-components.json"), [malformed_components]
-        )
-        with self.assertRaisesRegex(CourseSyncError, "component_codes must be a list"):
-            load_course_source(components_path, "20253", components_hash, 1)
-
-        falsey_invalid_level = make_course_record(subject_code="ZZSYNC9115")
-        falsey_invalid_level["subject_level"] = []
-        level_path, level_hash = write_json_source(
-            self.source_path("falsey-invalid-level.json"), [falsey_invalid_level]
-        )
-        with self.assertRaisesRegex(CourseSyncError, "subject_level"):
-            load_course_source(level_path, "20253", level_hash, 1)
-
-    def test_distinct_records_with_one_identity_remain_unique_source_records(
-        self,
-    ) -> None:
-        first = make_course_record(
-            subject_code="ZZSYNC9121",
-            title="Original Synthetic Title",
-            staff=(),
-        )
-        second = make_course_record(
-            subject_code="ZZSYNC9121",
-            title="Replacement Synthetic Title",
-            staff=(),
-        )
-        source = self.load_records([first, second])
-
-        self.assertEqual(source.unique_records, 2)
-        self.assertEqual(source.duplicate_records, 0)
+        for invalid, message in [
+            (make_course_record(title=""), "Invalid or repeated subject"),
+            (make_course_record(level="7"), "Invalid level"),
+            (make_course_record(staff=["A", "A"]), "duplicate teacher set"),
+            (make_course_record(teacher_sets=[["A","B"], ["B","A"]]), "duplicate teacher set"),
+        ]:
+            with self.subTest(message=message), self.assertRaisesRegex(CourseSyncError, message):
+                self.load_records([invalid])
 
 
 class CourseSynchronizationTests(TemporarySourceMixin, TestCase):
     def test_transfer_credit_level_remains_editable_after_import(self) -> None:
-        source = self.load_records([make_course_record(level="0", staff=["N/A"])])
+        source = self.load_records([make_course_record(level="0")])
         plan = synchronize_courses(source)
         synchronize_courses(
             source,
@@ -318,130 +136,14 @@ class CourseSynchronizationTests(TemporarySourceMixin, TestCase):
         self.assertEqual(len({operation.identity for operation in plan.operations}), 2)
 
     def test_same_identity_requires_consistent_source_metadata(self) -> None:
-        code = "ZZSYNC9202"
-        source = self.load_records(
-            [
-                make_course_record(
-                    subject_code=code,
-                    title="Original Synthetic Title",
-                    staff=(),
-                ),
-                make_course_record(
-                    subject_code=code,
-                    title="Replacement Synthetic Title",
-                    staff=(),
-                ),
-            ]
-        )
+        with self.assertRaisesRegex(CourseSyncError, "repeated subject"):
+            self.load_records([make_course_record(title="Original"), make_course_record(title="Replacement")])
 
-        with self.assertRaisesRegex(CourseSyncError, "Conflicting metadata"):
+    def test_reordered_name_cannot_be_substituted_for_an_existing_identity(self):
+        Teacher.objects.create(name="Ada Chan", department="SYNTHETIC TEST DEPARTMENT")
+        source = self.load_records([make_course_record(staff=["Chan Ada"], existing=True)])
+        with self.assertRaisesRegex(CourseSyncError, "Expected one existing teacher"):
             build_sync_plan(source)
-
-    def test_planned_fuzzy_candidate_is_not_discarded_by_full_database_slice(
-        self,
-    ) -> None:
-        for index in range(50):
-            Teacher.objects.create(
-                name=f"Unrelated Candidate {index:02d}",
-                email=f"alpha.unique.planned.lecturer.{index}@example.test",
-            )
-        source = self.load_records(
-            [
-                make_course_record(
-                    subject_code="ZZSYNC9203",
-                    staff=("Alpha Unique Planned Lecturer",),
-                ),
-                make_course_record(
-                    subject_code="ZZSYNC9204",
-                    staff=("Alpha Unique Planned",),
-                ),
-            ]
-        )
-
-        plan = build_sync_plan(source)
-
-        self.assertEqual(plan.counts["teacher_created"], 1)
-        self.assertEqual(plan.counts["teacher_reused_planned"], 1)
-
-    def test_case_only_teacher_variants_collapse_deterministically(self) -> None:
-        source = self.load_records(
-            [
-                make_course_record(
-                    subject_code="ZZSYNC9205",
-                    teacher_sets=(("SYNC CASE INSTRUCTOR", "Sync Case Instructor"),),
-                )
-            ]
-        )
-
-        plan = build_sync_plan(source)
-
-        self.assertEqual(plan.counts["teacher_created"], 1)
-        self.assertEqual(len(plan.teacher_decisions), 1)
-
-    def test_dry_run_apply_and_reapply_are_idempotent(self) -> None:
-        teacher_name = "Sync Reuse Instructor 7fbb9c"
-        codes = ("ZZSYNC9211", "ZZSYNC9212")
-        source = self.load_records(
-            [
-                make_course_record(subject_code=code, staff=(teacher_name,))
-                for code in codes
-            ]
-        )
-
-        dry_run = synchronize_courses(source)
-
-        self.assertEqual(dry_run.counts["teacher_created"], 1)
-        self.assertEqual(dry_run.counts["teacher_reused_planned"], 1)
-        self.assertEqual(dry_run.counts["course_created"], 2)
-        self.assertFalse(Teacher.objects.filter(name=teacher_name).exists())
-        self.assertFalse(Course.objects.filter(subject_code__in=codes).exists())
-
-        applied = synchronize_courses(
-            source,
-            apply=True,
-            reviewed=dry_run.reviewed,
-            expected_course_created=2,
-            expected_course_updated=0,
-            expected_teacher_created=1,
-        )
-
-        self.assertTrue(applied.applied)
-        self.assertEqual(Teacher.objects.filter(name=teacher_name).count(), 1)
-        teacher = Teacher.objects.get(name=teacher_name)
-        created_courses = list(Course.objects.filter(subject_code__in=codes))
-        self.assertEqual(len(created_courses), 2)
-        for course in created_courses:
-            self.assertEqual(
-                list(course.teachers.values_list("pk", flat=True)), [teacher.pk]
-            )
-
-        rerun = synchronize_courses(source)
-        self.assertEqual(rerun.counts["course_created"], 0)
-        self.assertEqual(rerun.counts["course_updated"], 0)
-        self.assertEqual(rerun.counts["course_unchanged"], 2)
-        self.assertEqual(rerun.counts["teacher_created"], 0)
-
-        timestamps = {
-            course.pk: course.last_updated
-            for course in Course.objects.filter(subject_code__in=codes)
-        }
-        reapplied = synchronize_courses(
-            source,
-            apply=True,
-            reviewed=rerun.reviewed,
-            expected_course_created=0,
-            expected_course_updated=0,
-            expected_teacher_created=0,
-        )
-        self.assertTrue(reapplied.applied)
-        self.assertEqual(reapplied.counts["course_unchanged"], 2)
-        self.assertEqual(
-            {
-                course.pk: course.last_updated
-                for course in Course.objects.filter(subject_code__in=codes)
-            },
-            timestamps,
-        )
 
     def test_apply_count_mismatch_rolls_back_without_writes(self) -> None:
         teacher_name = "Sync Count Guard Instructor e48c"
@@ -520,7 +222,7 @@ class CourseSynchronizationTests(TemporarySourceMixin, TestCase):
                 make_course_record(
                     subject_code=code,
                     title="Updated Synthetic Title",
-                    staff=(teacher.name,),
+                    existing=True, staff=(teacher.name,),
                     level="3",
                     credits="4.0",
                 )
@@ -593,7 +295,7 @@ class CourseSynchronizationTests(TemporarySourceMixin, TestCase):
 
     def test_older_import_appends_history_without_regressing_scalar_term(self) -> None:
         code = "ZZSYNC9241"
-        teacher = Teacher.objects.create(name="Sync Future Term Instructor c055")
+        teacher = Teacher.objects.create(name="Sync Future Term Instructor c055", department="SYNTHETIC TEST DEPARTMENT")
         course = Course.objects.create(
             subject_code=code,
             title="Synthetic Future Term Course",
@@ -607,8 +309,7 @@ class CourseSynchronizationTests(TemporarySourceMixin, TestCase):
                 make_course_record(
                     subject_code=code,
                     title="Outdated title",
-                    department="",
-                    staff=(teacher.name,),
+                    existing=True, staff=(teacher.name,),
                 )
             ]
         )
@@ -629,7 +330,7 @@ class CourseSynchronizationTests(TemporarySourceMixin, TestCase):
 
     def test_duplicate_existing_identity_is_a_hard_failure(self) -> None:
         code = "ZZSYNC9251"
-        teacher = Teacher.objects.create(name="Sync Collision Instructor 20f9")
+        teacher = Teacher.objects.create(name="Sync Collision Instructor 20f9", department="SYNTHETIC TEST DEPARTMENT")
         course_ids = []
         for suffix in ("A", "B"):
             course = Course.objects.create(
@@ -641,7 +342,7 @@ class CourseSynchronizationTests(TemporarySourceMixin, TestCase):
             course.teachers.add(teacher)
             course_ids.append(str(course.pk))
         source = self.load_records(
-            [make_course_record(subject_code=code, staff=(teacher.name,))]
+            [make_course_record(subject_code=code, existing=True, staff=(teacher.name,))]
         )
 
         with self.assertRaises(CourseSyncError) as raised:
@@ -652,31 +353,18 @@ class CourseSynchronizationTests(TemporarySourceMixin, TestCase):
         for course_id in course_ids:
             self.assertIn(course_id, message)
 
-    def test_equal_teacher_scores_choose_lowest_uuid_and_report_ambiguity(self) -> None:
-        name = "Sync Ambiguous Instructor 12fe"
-        lower_id = uuid.UUID("00000000-0000-0000-0000-000000000011")
-        higher_id = uuid.UUID("00000000-0000-0000-0000-000000000012")
-        lower = Teacher.objects.create(id=lower_id, name=name)
-        Teacher.objects.create(id=higher_id, name=name)
-        source = self.load_records(
-            [make_course_record(subject_code="ZZSYNC9261", staff=(name,))]
-        )
-
-        plan = build_sync_plan(source)
-
-        decision = plan.teacher_decisions[0]
-        self.assertEqual(decision.teacher_id, str(lower.pk))
-        self.assertEqual(
-            decision.ambiguous_teacher_ids,
-            [str(lower_id), str(higher_id)],
-        )
-        self.assertEqual(plan.counts["teacher_ambiguous"], 1)
+    def test_multiple_existing_teachers_are_never_tie_broken_by_uuid(self):
+        for _ in range(2):
+            Teacher.objects.create(name="Ambiguous Name", department="SYNTHETIC TEST DEPARTMENT")
+        source = self.load_records([make_course_record(staff=["Ambiguous Name"], existing=True)])
+        with self.assertRaisesRegex(CourseSyncError, "found 2"):
+            build_sync_plan(source)
 
     def test_two_complete_names_are_not_resolved_to_a_combined_legacy_profile(self) -> None:
-        first = Teacher.objects.create(name="Zephyr Rao")
-        second = Teacher.objects.create(name="Jasper Silva")
+        first = Teacher.objects.create(name="Zephyr Rao", department="SYNTHETIC TEST DEPARTMENT")
+        second = Teacher.objects.create(name="Jasper Silva", department="SYNTHETIC TEST DEPARTMENT")
         Teacher.objects.create(name="Zephyr Rao Jasper Silva")
-        source = self.load_records([make_course_record(staff=["Zephyr Rao, Jasper Silva"])])
+        source = self.load_records([make_course_record(existing=True, staff=["Zephyr Rao", "Jasper Silva"])])
 
         plan = build_sync_plan(source)
 
@@ -687,31 +375,77 @@ class CourseSynchronizationTests(TemporarySourceMixin, TestCase):
             tuple(sorted([f"existing:{first.pk}", f"existing:{second.pk}"])),
         )
 
-    def test_reordered_name_is_reported_as_fuzzy_without_creating_teacher(self) -> None:
-        teacher = Teacher.objects.create(name="Zephyr Fuzzy Lecturer 91ad")
-        source = self.load_records(
-            [
-                make_course_record(
-                    subject_code="ZZSYNC9271",
-                    # The timetable uses capitals to mark a multi-word surname.
-                    staff=("LECTURER 91AD, Zephyr Fuzzy",),
-                )
-            ]
-        )
-
-        plan = build_sync_plan(source)
-
-        self.assertEqual(plan.counts["teacher_fuzzy"], 1)
-        self.assertEqual(plan.counts["teacher_created"], 0)
-        self.assertEqual(plan.teacher_decisions[0].teacher_id, str(teacher.pk))
-        self.assertGreaterEqual(plan.teacher_decisions[0].score or 0, 0.72)
-
 
 class CourseSynchronizationTransactionTests(TemporarySourceMixin, TransactionTestCase):
 
     def setUp(self):
         super().setUp()
         CatalogDatabaseIdentity.objects.get_or_create(singleton=1)
+
+    def test_dry_run_apply_and_reapply_are_idempotent(self) -> None:
+        teacher_name = "Sync Reuse Instructor 7fbb9c"
+        codes = ("ZZSYNC9211", "ZZSYNC9212")
+        source = self.load_records(
+            [
+                make_course_record(subject_code=code, staff=(teacher_name,))
+                for code in codes
+            ]
+        )
+
+        dry_run = synchronize_courses(source)
+
+        self.assertEqual(dry_run.counts["teacher_created"], 1)
+        self.assertEqual(len(dry_run.teacher_decisions), 1)
+        self.assertEqual(dry_run.counts["course_created"], 2)
+        self.assertFalse(Teacher.objects.filter(name=teacher_name).exists())
+        self.assertFalse(Course.objects.filter(subject_code__in=codes).exists())
+
+        applied = synchronize_courses(
+            source,
+            apply=True,
+            reviewed=dry_run.reviewed,
+            expected_course_created=2,
+            expected_course_updated=0,
+            expected_teacher_created=1,
+        )
+
+        self.assertTrue(applied.applied)
+        self.assertEqual(Teacher.objects.filter(name=teacher_name).count(), 1)
+        teacher = Teacher.objects.get(name=teacher_name)
+        created_courses = list(Course.objects.filter(subject_code__in=codes))
+        self.assertEqual(len(created_courses), 2)
+        for course in created_courses:
+            self.assertEqual(
+                list(course.teachers.values_list("pk", flat=True)), [teacher.pk]
+            )
+
+        rerun = synchronize_courses(source)
+        self.assertEqual(rerun.counts["course_created"], 0)
+        self.assertEqual(rerun.counts["course_updated"], 0)
+        self.assertEqual(rerun.counts["course_unchanged"], 2)
+        self.assertEqual(rerun.counts["teacher_created"], 0)
+
+        timestamps = {
+            course.pk: course.last_updated
+            for course in Course.objects.filter(subject_code__in=codes)
+        }
+        reapplied = synchronize_courses(
+            source,
+            apply=True,
+            reviewed=rerun.reviewed,
+            expected_course_created=0,
+            expected_course_updated=0,
+            expected_teacher_created=0,
+        )
+        self.assertTrue(reapplied.applied)
+        self.assertEqual(reapplied.counts["course_unchanged"], 2)
+        self.assertEqual(
+            {
+                course.pk: course.last_updated
+                for course in Course.objects.filter(subject_code__in=codes)
+            },
+            timestamps,
+        )
 
     def test_exception_after_teacher_creation_rolls_back_all_writes(self) -> None:
         code = "ZZSYNC9301"

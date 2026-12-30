@@ -9,11 +9,11 @@ from urllib.parse import urlsplit
 from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator, validate_email
 
-from core.catalog_sync import content_hash, database_identity
+from core.catalog_sync import content_hash, database_identity, plan_fingerprint
 from core.models import CatalogSyncChange, CatalogSyncRun
 from courses.models import Course
 from teachers.models import Teacher, TeacherSourceBinding
-from teachers.services.teacher_source import name_tokens
+from teachers.services.teacher_identity import name_tokens
 
 SCHEMA = "course-update-v1"
 HISTORY_SCHEMA = "course-update-v2"
@@ -416,8 +416,7 @@ def term_receipt(source, database):
         f"Course run {run.pk} is incomplete. Check its status and cache processing.",
     )
     plan = run.plan
-    unsigned = {k: v for k, v in plan.items() if k != "fingerprint"}
-    _require(content_hash(unsigned) == plan.get("fingerprint"), f"Invalid course run fingerprint for {run.pk}.")
+    _require(plan_fingerprint(plan) == plan.get("fingerprint"), f"Invalid course run fingerprint for {run.pk}.")
     # Restoring a backup preserves the catalog UUID but changes the apply endpoint.
     _require(
         plan["kind"] == run.kind and plan["payload"]["counts"] == run.counts

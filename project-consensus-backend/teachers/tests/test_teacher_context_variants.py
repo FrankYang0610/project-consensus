@@ -13,7 +13,8 @@ from courses.models import Course
 from teachers.models import Teacher, TeacherAppointmentEvidence, TeacherSourceBinding
 from teachers.services.teacher_review import compile_teacher_review
 from teachers.services.teacher_source import TeacherSyncError
-from teachers.services.teacher_sync import _identity_decision, build_teacher_plan, synchronize_teachers
+from teachers.services.teacher_matching import _identity_decision
+from teachers.services.teacher_sync import build_teacher_plan, synchronize_teachers
 from teachers.tests.test_teacher_sync import SourceMixin
 
 

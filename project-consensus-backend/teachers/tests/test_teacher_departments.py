@@ -21,7 +21,8 @@ from core.catalog_sync import (
 from core.models import CatalogDatabaseIdentity, CatalogSyncChange, CatalogSyncRun
 from courses.models import Course
 from teachers.models import Teacher, TeacherSourceBinding
-from teachers.services import teacher_departments
+from teachers.services import teacher_sync
+from teachers.services.teacher_source import TeacherSyncError
 from teachers.services.teacher_departments import (
     DepartmentSyncError, build_department_plan, load_department_source,
     synchronize_departments,
@@ -85,6 +86,14 @@ class TeacherDepartmentTests(DepartmentSourceMixin, TestCase):
         self.course = Course.objects.create(subject_code="DEPT1", title="Protected course", term_year=2024,
                                              term_semester="spring", terms=[{"year": 2024, "semester": "spring"}], curriculum=[{"id": "kept"}])
         self.course.teachers.add(self.teacher)
+
+    def test_shared_writer_rejects_non_department_changes_before_starting_a_run(self):
+        plan = build_department_plan(self.department_source())
+        for extra in ({"changes": [{"after": {"title": "Unexpected"}}]}, {"bindings": [{}]}, {"observations": [{}]}):
+            invalid = {**plan, "payload": {**plan["payload"], **extra}}
+            with self.subTest(extra=extra), self.assertRaisesRegex(TeacherSyncError, "department field"):
+                teacher_sync.write_teacher_plan(invalid, {}, {}, "default")
+        self.assertFalse(CatalogSyncRun.objects.exists())
 
     def test_dry_run_and_only_department_application_preserve_all_other_data(self):
         source = self.department_source()
@@ -180,7 +189,7 @@ class TeacherDepartmentTests(DepartmentSourceMixin, TestCase):
         other = Teacher.objects.create(name="Grace Example", email="grace@example.org", department="Other old department")
         source = self.department_source([self.teacher, other])
         plan = build_department_plan(source)
-        original = teacher_departments.record_change
+        original = teacher_sync.record_change
         completed = []
 
         def fail_second_change(*args, **kwargs):
@@ -189,7 +198,7 @@ class TeacherDepartmentTests(DepartmentSourceMixin, TestCase):
             completed.append(True)
             return original(*args, **kwargs)
 
-        with mock.patch("teachers.services.teacher_departments.record_change", side_effect=fail_second_change):
+        with mock.patch("teachers.services.teacher_sync.record_change", side_effect=fail_second_change):
             with self.assertRaisesRegex(RuntimeError, "injected"):
                 synchronize_departments(source, reviewed_plan=plan)
         self.teacher.refresh_from_db()
@@ -274,7 +283,7 @@ class TeacherDepartmentTransactionTests(DepartmentSourceMixin, TransactionTestCa
         source = self.department_source()
         plan = build_department_plan(source)
         started = Event()
-        original = teacher_departments.record_change
+        original = teacher_sync.record_change
         futures = []
 
         def update_rating():
@@ -292,7 +301,7 @@ class TeacherDepartmentTransactionTests(DepartmentSourceMixin, TransactionTestCa
                     futures.append(executor.submit(update_rating))
                     self.assertTrue(started.wait(timeout=5))
                 return original(*args, **kwargs)
-            with mock.patch("teachers.services.teacher_departments.record_change", side_effect=during_change):
+            with mock.patch("teachers.services.teacher_sync.record_change", side_effect=during_change):
                 synchronize_departments(source, reviewed_plan=plan)
             futures[0].result(timeout=12)
         self.teacher.refresh_from_db()
@@ -304,7 +313,7 @@ class TeacherDepartmentContentConcurrencyTests(DepartmentSourceMixin, content_co
         source = self.department_source()
         plan = build_department_plan(source)
         self.perform_with_concurrent_web_writes(lambda: synchronize_departments(source, reviewed_plan=plan),
-            "teachers.services.teacher_departments.record_change", teacher_departments.record_change)
+            "teachers.services.teacher_sync.record_change", teacher_sync.record_change)
         self.assertEqual(self.teacher.department, "Current official department")
 
     def test_actual_review_vote_and_aggregate_services_survive_teacher_compensation(self):
